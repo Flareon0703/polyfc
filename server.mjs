@@ -31,6 +31,12 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     let pathname = decodeURIComponent(url.pathname);
+    // Never serve dotfiles or dot-directories (e.g. .git) from the dev server.
+    if (pathname.split('/').some((seg) => seg.startsWith('.'))) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return;
+    }
     if (pathname.endsWith('/')) pathname += 'index.html';
     const target = normalize(join(ROOT, pathname));
     if (target !== ROOT && !target.startsWith(ROOT + sep)) {

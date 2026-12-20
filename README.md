@@ -7,6 +7,7 @@ A 3D low-poly 7-a-side football game that runs entirely in the browser. No build
 ## Run it
 
 ```bash
+git clone https://github.com/Flareon0703/polyfc.git
 cd polyfc
 node server.mjs          # http://127.0.0.1:8090/  (override with PORT=xxxx)
 ```
