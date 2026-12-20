@@ -1,0 +1,250 @@
+// Home screen and Freeplay setup.
+
+import { CLUBS, CLUB_IDS, CLUB_LIST, getRivalryBetween, prestigeStars } from '../data/clubs.js';
+import { PLAYSTYLES, STYLE_ORDER, styleEdge } from '../data/playstyles.js';
+import { DIFFICULTIES } from '../data/origins.js';
+import { computeTable } from '../engine/league.js';
+import {
+  crest, icon, stylePill, rivalryStrip, prestige, rivalryBadge, styleEdgeChip, esc, bar, emptyState,
+} from './parts.js';
+
+const DIFF_ORDER = ['casual', 'pro', 'legend'];
+
+export function homeScreen(app) {
+  const { save } = app;
+  const mgr = save.manager && save.manager.status !== 'sacked' ? save.manager : null;
+  const car = save.career;
+
+  const continueBtns = [];
+  if (mgr) {
+    const club = CLUBS[mgr.clubId];
+    continueBtns.push(`<button class="btn btn-lime" data-action="open-manager">${icon('play', 16)} Continue Manager · ${esc(club.shortName)} <span class="btn-sub">S${mgr.season} R${mgr.round}</span></button>`);
+  }
+  if (car) {
+    const club = CLUBS[car.pro.clubId];
+    continueBtns.push(`<button class="btn ${mgr ? 'btn-ghost' : 'btn-lime'}" data-action="open-career">${icon('play', 16)} Continue Career · ${esc(car.pro.name)} <span class="btn-sub">S${car.season} · ${esc(club.code)}</span></button>`);
+  }
+
+  const mgrCard = mgr
+    ? `<div class="mode-cta-row">
+        <button class="btn btn-lime btn-block" data-action="open-manager">${icon('play', 16)} Continue <span class="btn-sub">${esc(CLUBS[mgr.clubId].shortName)} · S${mgr.season} R${mgr.round}</span></button>
+        <button class="btn btn-ghost btn-sm" data-action="new-manager" title="Start a new manager career">${icon('refresh', 15)} New</button>
+      </div>`
+    : `<button class="btn btn-lime btn-block" data-action="new-manager">${icon('whistle', 16)} ${save.manager?.status === 'sacked' ? 'Start a new manager career' : 'Take a job'}</button>
+      ${save.manager?.status === 'sacked' ? `<p class="mode-note">Your last spell ended in dismissal. The boardroom door is still open elsewhere.</p>` : ''}`;
+
+  const carCard = car
+    ? `<div class="mode-cta-row">
+        <button class="btn btn-lime btn-block" data-action="open-career">${icon('play', 16)} Continue <span class="btn-sub">${esc(car.pro.name)} · S${car.season}</span></button>
+        <button class="btn btn-ghost btn-sm" data-action="new-career" title="Create a new player">${icon('refresh', 15)} New</button>
+      </div>`
+    : `<button class="btn btn-lime btn-block" data-action="new-career">${icon('shirt', 16)} Create your pro</button>`;
+
+  return `<div class="home">
+    <section class="home-hero">
+      <div class="kicker"><span class="dot"></span> The Poly League · 7-a-side football</div>
+      <h1>Seven-a-side.<br><em>Full drama.</em></h1>
+      <p class="lede">Low-poly football with a soul. Take the dugout, live a wonderkid's story, or just kick off. Real tactics, manager ratings, playstyles and four fierce rivalries.</p>
+      <div class="hero-actions">
+        ${continueBtns.length ? continueBtns.join('') : `<button class="btn btn-lime" data-action="new-manager">${icon('whistle', 16)} Start your story</button><button class="btn btn-ghost" data-action="go-freeplay">${icon('ball', 16)} Quick freeplay</button>`}
+      </div>
+      <div class="hero-stats">
+        <div><b>8</b><span>clubs</span></div>
+        <div><b>6</b><span>playstyles</span></div>
+        <div><b>4</b><span>rivalries</span></div>
+        <div><b>14</b><span>rounds</span></div>
+      </div>
+    </section>
+
+    <section class="mode-grid" aria-label="Game modes">
+      <article class="mode-card mode-manager" style="--mc:#D7FF3F">
+        <div class="mode-top"><span class="mode-ico">${icon('whistle', 24)}</span><span class="mode-kicker">Manager Mode</span></div>
+        <h3>Pick a club.<br>Win the board.</h3>
+        <p>Five ratings decide your fate: board, fans, tactics, man-management and media. Train the squad, talk them up and bend the season your way.</p>
+        <ul class="mode-list">
+          <li>${icon('check', 14)} Manager rating, grade & board confidence</li>
+          <li>${icon('check', 14)} Six playstyles with familiarity growth</li>
+          <li>${icon('check', 14)} Derby heat and bragging rights</li>
+          <li>${icon('check', 14)} Season reviews and boardroom pressure</li>
+        </ul>
+        <div class="mode-cta">${mgrCard}</div>
+      </article>
+
+      <article class="mode-card mode-career" style="--mc:#FF6A4A">
+        <div class="mode-top"><span class="mode-ico">${icon('shirt', 24)}</span><span class="mode-kicker">Player Career</span></div>
+        <h3>From the docks<br>to the crown.</h3>
+        <p>Build a pro from one of four origins. Live a three-chapter backstory, upgrade your skills and settle a personal score with your rival.</p>
+        <ul class="mode-list">
+          <li>${icon('check', 14)} Four origins with full backstories</li>
+          <li>${icon('check', 14)} A personal rival who never stops scoring</li>
+          <li>${icon('check', 14)} Skill points, traits & playstyle mastery</li>
+          <li>${icon('check', 14)} Story decisions, milestones & transfer offers</li>
+        </ul>
+        <div class="mode-cta">${carCard}</div>
+      </article>
+
+      <article class="mode-card mode-freeplay" style="--mc:#68D8FF">
+        <div class="mode-top"><span class="mode-ico">${icon('ball', 24)}</span><span class="mode-kicker">Freeplay</span></div>
+        <h3>Straight to<br>the whistle.</h3>
+        <p>Choose any two clubs, pick your playstyle and difficulty, then play. No table, no pressure, just the game.</p>
+        <ul class="mode-list">
+          <li>${icon('check', 14)} Any club against any club</li>
+          <li>${icon('check', 14)} 2 to 6 minute matches with a live camera</li>
+          <li>${icon('check', 14)} Casual, Pro or Legend opponents</li>
+          <li>${icon('check', 14)} Keyboard or touch controls</li>
+        </ul>
+        <div class="mode-cta"><button class="btn btn-lime btn-block" data-action="go-freeplay">${icon('ball', 16)} Set up a match</button></div>
+      </article>
+    </section>
+
+    <section class="home-section">
+      <div class="section-head"><h2>${icon('swords', 20)} The four grudge matches</h2><p>Rivalry heat rises every time the clubs meet. Bragging rights live longer than league points.</p></div>
+      <div class="rivalry-strip">${rivalryStrip()}</div>
+    </section>
+
+    <section class="home-section">
+      <div class="section-head"><h2>${icon('board', 20)} Six ways to play</h2><p>Every playstyle changes how your AI team moves, presses, passes and shoots — in the table and on the pitch.</p></div>
+      <div class="style-strip">
+        ${STYLE_ORDER.map((id) => {
+          const s = PLAYSTYLES[id];
+          return `<div class="style-mini" style="--sc:${s.color}">
+            <span class="style-ico">${icon(s.icon, 20)}</span>
+            <b>${esc(s.name)}</b>
+            <span class="style-title">${esc(s.title)}</span>
+            <p>${esc(s.tagline)}</p>
+          </div>`;
+        }).join('')}
+      </div>
+    </section>
+
+    <footer class="home-foot">
+      <span>${icon('ball', 14)} POLYFC · a self-contained low-poly football game</span>
+      <span>Progress saves automatically in this browser.</span>
+    </footer>
+  </div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Freeplay setup
+// ---------------------------------------------------------------------------
+
+export function freeplayState(app) {
+  const fp = app.save.freeplay;
+  const club = CLUBS[fp.clubId] ?? CLUBS.northbridge;
+  let oppId = fp.oppId;
+  if (!CLUBS[oppId] || oppId === club.id) oppId = CLUB_IDS.find((id) => id !== club.id) ?? 'kingsmoor';
+  const styleId = fp.styleId && PLAYSTYLES[fp.styleId] ? fp.styleId : club.playstyle;
+  const difficultyId = DIFFICULTIES[fp.difficultyId] ? fp.difficultyId : 'pro';
+  const minutes = [2, 3, 4, 6].includes(Number(fp.minutes)) ? Number(fp.minutes) : 4;
+  return { clubId: club.id, oppId, styleId, useDna: !fp.styleId, difficultyId, minutes };
+}
+
+export function freeplaySetupScreen(app) {
+  const fp = freeplayState(app);
+  const club = CLUBS[fp.clubId];
+  const opp = CLUBS[fp.oppId];
+  const style = PLAYSTYLES[fp.styleId];
+  const diff = DIFFICULTIES[fp.difficultyId];
+  const rivalry = getRivalryBetween(club.id, opp.id);
+  const edge = styleEdge(fp.styleId, opp.playstyle);
+  const oppStyle = PLAYSTYLES[opp.playstyle];
+
+  const clubTile = (c, selected, action, otherId) => {
+    const isOther = c.id === otherId;
+    return `<button class="club-tile ${selected ? 'selected' : ''} ${isOther ? 'is-other' : ''}" data-action="${action}" data-club="${c.id}">
+      ${crest(c.id, 44)}
+      <span class="club-tile-body">
+        <b>${esc(c.shortName)}</b>
+        <span class="club-tile-sub">${esc(c.nickname)}</span>
+        <span class="club-tile-meta">${stylePill(c.playstyle)}</span>
+      </span>
+      ${selected ? `<span class="tile-check">${icon('check', 14)}</span>` : ''}
+    </button>`;
+  };
+
+  return `<div class="setup">
+    <div class="page-head">
+      <button class="btn btn-ghost btn-sm" data-action="nav-home">${icon('arrowLeft', 15)} Home</button>
+      <div>
+        <div class="kicker">Freeplay</div>
+        <h1>Set up your match</h1>
+        <p class="page-sub">Pick two clubs, choose how you want to play, then kick off. Nothing is saved to a league — only the final score matters.</p>
+      </div>
+    </div>
+
+    <div class="setup-grid">
+      <div class="setup-main">
+        <section class="panel">
+          <div class="panel-head"><h2>${icon('home', 18)} Your club</h2><span class="panel-hint">${esc(club.stadium)} · ${esc(club.motto)}</span></div>
+          <div class="club-grid">${CLUB_LIST.map((c) => clubTile(c, c.id === fp.clubId, 'fp-club', fp.oppId)).join('')}</div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head"><h2>${icon('swords', 18)} Opponent</h2><span class="panel-hint">${esc(opp.managerAI.name)} · ${esc(oppStyle.name)} specialist</span></div>
+          <div class="club-grid">${CLUB_LIST.map((c) => clubTile(c, c.id === fp.oppId, 'fp-opp', fp.clubId)).join('')}</div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head"><h2>${icon('board', 18)} Your playstyle</h2><span class="panel-hint">${fp.useDna ? `${esc(club.shortName)} DNA: ${esc(PLAYSTYLES[club.playstyle].name)}` : `Custom: ${esc(style.name)}`}</span></div>
+          <div class="chip-grid">
+            <button class="style-chip ${fp.useDna ? 'selected' : ''}" data-action="fp-style" data-style="">
+              <span class="chip-ico">${icon('spark', 16)}</span><b>Club DNA</b><small>${esc(PLAYSTYLES[club.playstyle].name)}</small>
+            </button>
+            ${STYLE_ORDER.map((id) => {
+              const s = PLAYSTYLES[id];
+              return `<button class="style-chip ${!fp.useDna && fp.styleId === id ? 'selected' : ''}" data-action="fp-style" data-style="${id}" style="--sc:${s.color}">
+                <span class="chip-ico">${icon(s.icon, 16)}</span><b>${esc(s.name)}</b><small>${esc(s.title)}</small>
+              </button>`;
+            }).join('')}
+          </div>
+          <div class="style-detail" style="--sc:${style.color}">
+            <div class="style-detail-head"><span class="style-ico">${icon(style.icon, 20)}</span><b>${esc(style.name)}</b><span class="style-title">“${esc(style.tagline)}”</span></div>
+            <p>${esc(style.description)}</p>
+            <div class="style-tags">
+              <span class="tagline-tag good">Beats ${style.beats.map((b) => esc(PLAYSTYLES[b].name)).join(', ') || '—'}</span>
+              <span class="tagline-tag bad">Struggles vs ${style.losesTo.map((b) => esc(PLAYSTYLES[b].name)).join(', ') || '—'}</span>
+              <span class="tagline-tag">Boosts ${style.boosts.map((b) => esc(b)).join(' + ')}</span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <aside class="setup-side">
+        <div class="match-card panel">
+          <div class="match-card-teams">
+            <div class="mc-team"><span class="mc-tag">You</span>${crest(club.id, 76)}<b>${esc(club.shortName)}</b><span class="mc-code">${esc(club.code)}</span></div>
+            <span class="mc-vs">${icon('swords', 18)}</span>
+            <div class="mc-team"><span class="mc-tag ghost">Opponent</span>${crest(opp.id, 76)}<b>${esc(opp.shortName)}</b><span class="mc-code">${esc(opp.code)}</span></div>
+          </div>
+          ${rivalry ? `<div class="mc-rivalry">${rivalryBadge(rivalry)}<span>${esc(rivalry.tagline)}</span></div>` : ''}
+          <div class="mc-matchup">
+            <div class="mc-styles">${stylePill(fp.styleId)}<span class="mc-vs-small">vs</span>${stylePill(opp.playstyle)}</div>
+            ${styleEdgeChip(edge)}
+            <p class="mc-note">${opp.shortName} play ${esc(oppStyle.name)}${rivalry ? ' — and this one means more than three points.' : '. Their AI uses the same tactics as in the league.'}</p>
+          </div>
+
+          <div class="opt-block">
+            <label class="opt-label">Difficulty</label>
+            <div class="seg">${DIFF_ORDER.map((id) => `<button class="seg-btn ${fp.difficultyId === id ? 'selected' : ''}" data-action="fp-diff" data-value="${id}">${esc(DIFFICULTIES[id].name)}</button>`).join('')}</div>
+            <p class="opt-desc">${esc(diff.desc)}</p>
+          </div>
+
+          <div class="opt-block">
+            <label class="opt-label">Match length</label>
+            <div class="seg">${[2, 3, 4, 6].map((m) => `<button class="seg-btn ${fp.minutes === m ? 'selected' : ''}" data-action="fp-min" data-value="${m}">${m} min</button>`).join('')}</div>
+            <p class="opt-desc">Real-time minutes. A 4-minute match is the full PolyFC experience.</p>
+          </div>
+
+          <div class="controls-mini">
+            <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows <span>move</span></div>
+            <div><kbd>Shift</kbd> <span>sprint</span> · <kbd>Space</kbd> <span>pass / tackle</span></div>
+            <div><kbd>F</kbd> hold <span>shoot</span> · tap <span>slide</span> · <kbd>Q</kbd> <span>switch</span></div>
+            <div><kbd>Esc</kbd> <span>pause</span> · On phones, use the on-screen stick and buttons</div>
+          </div>
+
+          <button class="btn btn-lime btn-xl btn-block" data-action="start-freeplay">${icon('play', 18)} Kick off</button>
+        </div>
+      </aside>
+    </div>
+  </div>`;
+}

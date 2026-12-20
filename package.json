@@ -1,0 +1,11 @@
+{
+  "name": "polyfc",
+  "version": "1.0.0",
+  "private": true,
+  "description": "POLYFC — a 3D low-poly 7-a-side football game with Manager Mode, Player Career Mode and Freeplay.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "smoke": "node tools/smoke.mjs all"
+  }
+}

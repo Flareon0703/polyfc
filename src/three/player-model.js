@@ -1,0 +1,227 @@
+// Low-poly football player figure with a simple procedural animation rig.
+
+import * as THREE from '../../vendor/three.module.js';
+
+const SKIN_TONES = ['#F2C9A0', '#E3AC7E', '#C98E63', '#A06F4B', '#77503A', '#F7D9BC', '#8A5A3C'];
+const HAIR_COLORS = ['#1B1512', '#2B1D14', '#3A2A1B', '#141414', '#5A3B22', '#C9A15C'];
+const BOOT_COLORS = ['#0D1110', '#F2F4EF', '#D7FF3F', '#FF6A4A', '#F2B335'];
+
+let sharedNumberCache = new Map();
+
+function numberTexture(number, color = '#F7FBF2') {
+  const key = `${number}-${color}`;
+  if (sharedNumberCache.has(key)) return sharedNumberCache.get(key);
+  const cv = document.createElement('canvas');
+  cv.width = 64; cv.height = 64;
+  const ctx = cv.getContext('2d');
+  ctx.font = '800 46px "Bricolage Grotesque", "Manrope", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = 'rgba(4,10,8,0.72)';
+  ctx.strokeText(String(number), 32, 34);
+  ctx.fillStyle = color;
+  ctx.fillText(String(number), 32, 34);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  sharedNumberCache.set(key, tex);
+  return tex;
+}
+
+export function createPlayerModel({ kit, number = 10, isGK = false, seed = 0 }) {
+  const group = new THREE.Group();
+  const rig = new THREE.Group(); // tilts and hops
+  group.add(rig);
+
+  const skin = SKIN_TONES[seed % SKIN_TONES.length];
+  const hair = HAIR_COLORS[(seed * 3 + 1) % HAIR_COLORS.length];
+  const boot = BOOT_COLORS[(seed * 5 + 2) % BOOT_COLORS.length];
+  const shirtColor = isGK ? kit.keeper : kit.shirt;
+  const shirtTrim = isGK ? '#101614' : kit.trim;
+  const shortsColor = isGK ? '#101614' : kit.shorts;
+  const socksColor = isGK ? kit.keeper : kit.socks;
+
+  const mat = (color) => new THREE.MeshLambertMaterial({ color });
+  const mShirt = mat(shirtColor);
+  const mTrim = mat(shirtTrim);
+  const mShorts = mat(shortsColor);
+  const mSocks = mat(socksColor);
+  const mSkin = mat(skin);
+  const mHair = mat(hair);
+  const mBoot = mat(boot);
+
+  // ---- Legs (pivot at hips) ----------------------------------------------
+  const hipY = 0.86;
+  const legGeo = new THREE.BoxGeometry(0.17, 0.78, 0.2);
+  const shortsGeo = new THREE.BoxGeometry(0.21, 0.3, 0.26);
+  const bootGeo = new THREE.BoxGeometry(0.18, 0.1, 0.34);
+
+  const makeLeg = (side) => {
+    const leg = new THREE.Group();
+    leg.position.set(side * 0.135, hipY, 0);
+    const lower = new THREE.Mesh(legGeo, mSocks);
+    lower.position.y = -0.4;
+    lower.castShadow = true;
+    leg.add(lower);
+    const shortLeg = new THREE.Mesh(shortsGeo, mShorts);
+    shortLeg.position.y = -0.12;
+    shortLeg.castShadow = true;
+    leg.add(shortLeg);
+    const shoe = new THREE.Mesh(bootGeo, mBoot);
+    shoe.position.set(0, -0.81, 0.07);
+    shoe.castShadow = true;
+    leg.add(shoe);
+    return leg;
+  };
+  const legL = makeLeg(-1);
+  const legR = makeLeg(1);
+  rig.add(legL, legR);
+
+  // ---- Torso --------------------------------------------------------------
+  const torsoGeo = new THREE.CylinderGeometry(0.31, 0.25, 0.64, 6);
+  const torso = new THREE.Mesh(torsoGeo, mShirt);
+  torso.scale.set(1, 1, 0.66);
+  torso.position.y = 1.18;
+  torso.castShadow = true;
+  rig.add(torso);
+
+  const trimGeo = new THREE.CylinderGeometry(0.322, 0.295, 0.14, 6);
+  const trim = new THREE.Mesh(trimGeo, mTrim);
+  trim.scale.set(1, 1, 0.68);
+  trim.position.y = 1.31;
+  rig.add(trim);
+
+  const hips = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.3), mShorts);
+  hips.position.y = 0.86;
+  hips.castShadow = true;
+  rig.add(hips);
+
+  // ---- Arms (pivot at shoulders) -----------------------------------------
+  const armGeo = new THREE.BoxGeometry(0.13, 0.42, 0.15);
+  const foreGeo = new THREE.BoxGeometry(0.11, 0.3, 0.12);
+  const makeArm = (side) => {
+    const arm = new THREE.Group();
+    arm.position.set(side * 0.375, 1.43, 0);
+    const upper = new THREE.Mesh(armGeo, mShirt);
+    upper.position.y = -0.2;
+    upper.castShadow = true;
+    arm.add(upper);
+    const fore = new THREE.Mesh(foreGeo, mSkin);
+    fore.position.y = -0.55;
+    fore.castShadow = true;
+    arm.add(fore);
+    arm.rotation.z = side * 0.14;
+    return arm;
+  };
+  const armL = makeArm(-1);
+  const armR = makeArm(1);
+  rig.add(armL, armR);
+
+  // ---- Head ---------------------------------------------------------------
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, 0.12, 6), mSkin);
+  neck.position.y = 1.55;
+  rig.add(neck);
+  const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.19, 1), mSkin);
+  head.position.y = 1.74;
+  head.castShadow = true;
+  rig.add(head);
+  const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.2, 7, 4, 0, Math.PI * 2, 0, Math.PI * 0.52), mHair);
+  hairCap.position.set(0, 1.775, -0.012);
+  hairCap.rotation.x = -0.18;
+  rig.add(hairCap);
+
+  // ---- Shirt number on the back ------------------------------------------
+  const numPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.32, 0.32),
+    new THREE.MeshBasicMaterial({ map: numberTexture(number, shirtTrim === '#101614' ? '#F7FBF2' : '#FFFFFF'), transparent: true, depthWrite: false }),
+  );
+  numPlane.position.set(0, 1.22, -0.205);
+  numPlane.rotation.y = Math.PI;
+  rig.add(numPlane);
+
+  const scale = 0.94 + ((seed % 5) * 0.028) + (isGK ? 0.03 : 0);
+  group.scale.setScalar(scale);
+
+  // ---- Animation ----------------------------------------------------------
+  const anim = { phase: (seed * 1.7) % (Math.PI * 2), run: 0, hop: 0 };
+
+  function update(p, dt) {
+    const vx = p.vx || 0;
+    const vz = p.vz || 0;
+    const speed = Math.hypot(vx, vz);
+    const targetRun = Math.min(1, speed / 5.0);
+    anim.run += (targetRun - anim.run) * Math.min(1, dt * 10);
+    anim.phase += dt * (4.5 + speed * 2.1);
+    const swing = Math.sin(anim.phase) * 0.92 * anim.run;
+
+    legL.rotation.x = swing;
+    legR.rotation.x = -swing;
+    armL.rotation.x = -swing * 0.75;
+    armR.rotation.x = swing * 0.75;
+    armL.rotation.z = -0.14;
+    armR.rotation.z = 0.14;
+
+    rig.rotation.set(0.08 * anim.run, 0, 0);
+    rig.position.y = Math.abs(Math.sin(anim.phase)) * 0.05 * anim.run;
+
+    if (p.kickTimer > 0) {
+      const k = Math.min(1, p.kickTimer / 0.28);
+      legR.rotation.x = -1.35 * k;
+      armL.rotation.x = 0.7 * k;
+    }
+
+    if (p.stunTimer > 0 && !p.slideTimer) {
+      rig.rotation.x = -0.25;
+    }
+
+    if (p.slideTimer > 0) {
+      rig.rotation.x = -1.15;
+      rig.position.y = 0.28;
+      legL.rotation.x = 0.25;
+      legR.rotation.x = -0.35;
+      armL.rotation.x = 0.4;
+      armR.rotation.x = -0.6;
+    }
+
+    if (p.isGK && p.diveTimer > 0) {
+      const d = Math.min(1, (0.38 - p.diveTimer) / 0.16);
+      const dir = p.diveDirX || 1;
+      rig.rotation.z = -dir * 0.95 * d;
+      rig.position.y = 0.18 * d;
+      armL.rotation.x = -1.6 * d;
+      armR.rotation.x = -1.6 * d;
+    }
+
+    if (p.celebrate) {
+      anim.hop += dt * 9;
+      armL.rotation.x = -2.7;
+      armR.rotation.x = -2.7;
+      armL.rotation.z = -0.45;
+      armR.rotation.z = 0.45;
+      rig.position.y = Math.abs(Math.sin(anim.hop)) * 0.42;
+      rig.rotation.x = -0.06;
+    } else {
+      anim.hop = 0;
+    }
+
+    group.position.set(p.x, 0, p.z);
+    const dx = p.dirX || 0;
+    const dz = p.dirZ || 1;
+    if (dx !== 0 || dz !== 0) group.rotation.y = Math.atan2(dx, dz);
+  }
+
+  function dispose() {
+    group.traverse((o) => {
+      if (o.isMesh) {
+        o.geometry?.dispose?.();
+        if (o.material && o.material !== undefined) {
+          // Materials are per-model except the number texture (cached).
+          if (o.material.map && o.material.transparent && !o.material._shared) o.material.map = null;
+          o.material.dispose?.();
+        }
+      }
+    });
+  }
+
+  return { group, update, dispose };
+}

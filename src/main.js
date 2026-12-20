@@ -1,0 +1,1138 @@
+// POLYFC entry point: app state, screen router, match loop and input.
+
+import { loadSave, writeSave } from './state.js';
+import { Sfx } from './audio.js';
+import { MatchView } from './three/match-view.js';
+import { MatchEngine } from './engine/match.js';
+import { CLUBS, CLUB_IDS, getRivalryBetween } from './data/clubs.js';
+import { PLAYSTYLES, getStyleEngine, styleName } from './data/playstyles.js';
+import { DIFFICULTIES, ORIGINS, POSITIONS } from './data/origins.js';
+import { buildClubLineup } from './engine/lineup.js';
+import {
+  createManagerState, getManagerArchetype, getManagerMatchSetup, simulateManagerMatch, finalizeManagerRound,
+  startNextManagerSeason, setManagerStyle, getStyleFamiliarityLabel,
+} from './engine/manager.js';
+import {
+  createCareerState, getCareerMatchSetup, simulateCareerMatch, finalizeCareerRound, resolveCareerDecision,
+  upgradeProAttribute, startNextCareerSeason,
+} from './engine/career.js';
+import { homeScreen, freeplaySetupScreen, freeplayState } from './ui/home.js';
+import {
+  managerSetupScreen, managerHub, managerReviewBody, managerSeasonBody, managerPlayerModal,
+} from './ui/manager.js';
+import {
+  careerSetupScreen, careerHub, careerReviewBody, careerSeasonBody, careerDecisionBody, randomProName,
+} from './ui/career.js';
+import {
+  mountHud, syncStatic, updateHud, addCommentary, showBanner, refreshHudSound, pauseModalBody,
+  halftimeModalBody, freeplayResultBody,
+} from './ui/match-hud.js';
+import { icon, esc, stylePill } from './ui/parts.js';
+
+const $ = (id) => document.getElementById(id);
+
+const app = {
+  save: loadSave(),
+  sfx: null,
+  view: null,
+  ui: {
+    screen: 'home',
+    tab: 'overview',
+    modal: null,
+    mgrDraft: { name: '', archetypeId: 'motivator', clubId: 'redhaven' },
+    mgrReplace: false,
+    careerDraft: { name: '', position: 'ST', originId: 'dockyard', styleId: ORIGINS.dockyard.recommendedStyle, clubId: 'redhaven' },
+    carReplace: false,
+    freeplayResult: null,
+  },
+  match: null,
+  input: { passEdge: false, switchEdge: false, shootHeld: false, shootDownEdge: false, shootUpEdge: false },
+  keys: new Set(),
+  touch: { active: false, id: null, mx: 0, mz: 0 },
+  hudRefs: null,
+  _lastScreen: null,
+  _bannerTimer: null,
+};
+
+const CLOSABLE = new Set(['manager-player', 'style-confirm', 'manager-season', 'career-season']);
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+function persist() {
+  writeSave(app.save);
+}
+
+let toastTimer = null;
+function showToast(text, ok = true) {
+  const root = $('toast-root');
+  if (!root) return;
+  root.innerHTML = `<div class="toast ${ok ? 'ok' : 'bad'}">${icon(ok ? 'check' : 'info', 15)} <span>${esc(text)}</span></div>`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { root.innerHTML = ''; }, 2800);
+}
+
+function resetInput() {
+  app.keys.clear();
+  app.input.passEdge = false;
+  app.input.switchEdge = false;
+  app.input.shootHeld = false;
+  app.input.shootDownEdge = false;
+  app.input.shootUpEdge = false;
+  if (app.touch) { app.touch.active = false; app.touch.mx = 0; app.touch.mz = 0; }
+}
+
+function baseTeam(clubId, styleId, players) {
+  const club = CLUBS[clubId];
+  const sid = styleId ?? club.playstyle;
+  return {
+    clubId, name: club.name, code: club.code, shortName: club.shortName,
+    styleId: sid, style: getStyleEngine(sid), players,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Screen rendering
+// ---------------------------------------------------------------------------
+
+function showcaseClub() {
+  const ui = app.ui;
+  const s = app.save;
+  switch (ui.screen) {
+    case 'freeplay-setup': return freeplayState(app).clubId;
+    case 'manager-setup': return ui.mgrDraft.clubId;
+    case 'manager': return s.manager?.clubId ?? 'kingsmoor';
+    case 'career-setup': return ui.careerDraft.clubId;
+    case 'career': return s.career?.pro?.clubId ?? 'kingsmoor';
+    default: return s.manager?.status === 'active' || s.manager?.status === 'season-end' ? s.manager.clubId : 'kingsmoor';
+  }
+}
+
+function topbarHtml() {
+  const snd = app.save.settings.sound;
+  return `<header class="topbar">
+    <button class="brand" data-action="nav-home" aria-label="POLYFC home">
+      <span class="brand-mark">${icon('ball', 20)}</span>
+      <span class="brand-name">POLY<span>FC</span></span>
+    </button>
+    <div class="topbar-right">
+      <span class="topbar-tag">7-a-side · low-poly football</span>
+      <button class="icon-btn" data-action="toggle-sound" aria-label="Toggle sound">${icon(snd ? 'sound' : 'mute', 18)}</button>
+    </div>
+  </header>`;
+}
+
+function screenHtml() {
+  const ui = app.ui;
+  switch (ui.screen) {
+    case 'freeplay-setup': return freeplaySetupScreen(app);
+    case 'manager-setup': return managerSetupScreen(app);
+    case 'manager': return app.save.manager ? managerHub(app) : homeScreen(app);
+    case 'career-setup': return careerSetupScreen(app);
+    case 'career': return app.save.career ? careerHub(app) : homeScreen(app);
+    default: return homeScreen(app);
+  }
+}
+
+function styleConfirmBody(styleId) {
+  const st = app.save.manager;
+  const s = PLAYSTYLES[styleId];
+  const cur = PLAYSTYLES[st.styleId];
+  if (!s) return '';
+  const arch = getManagerArchetype(st);
+  const keep = 26 + (arch.id === 'scholar' ? 8 : 0);
+  const est = Math.round(Math.max(28, Math.min(74, keep + st.familiarity * 0.18 + (arch.effect?.familiarity ? 4 : 0))));
+  return `<div class="modal-head"><div class="kicker">Tactical switch</div><h2>Move to ${esc(s.name)}?</h2></div>
+    <div class="modal-body switch-body">
+      <div class="switch-row">
+        <div class="switch-from">${stylePill(st.styleId)}<span>${esc(getStyleFamiliarityLabel(st.familiarity))} · ${Math.round(st.familiarity)}%</span></div>
+        <span class="switch-arrow">${icon('arrowRight', 18)}</span>
+        <div class="switch-to">${stylePill(styleId)}<span>${esc(getStyleFamiliarityLabel(est))} · ${est}% est.</span></div>
+      </div>
+      <p>${esc(s.description)}</p>
+      <ul class="switch-list">
+        <li>Tactical IQ <b>−3</b> while the squad unlearns old habits and learns the new shape.</li>
+        <li>Familiarity drops to about <b>${est}%</b>${arch.id === 'scholar' ? ' (softened by your Scholar background)' : ''} and grows back with training, team talks and matches.</li>
+        <li>${esc(s.title)}: ${esc(s.tagline)} Beats ${s.beats.map((b) => esc(PLAYSTYLES[b].name)).join(', ') || '—'}; struggles against ${s.losesTo.map((b) => esc(PLAYSTYLES[b].name)).join(', ') || '—'}.</li>
+      </ul>
+      ${st.prepRound === st.round ? `<div class="hint-line">${icon('info', 13)} This round's training boosts are already locked in; the new shape starts from the next match prep.</div>` : ''}
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" data-action="close-modal">Keep ${esc(cur.name)}</button>
+      <button class="btn btn-lime" data-action="mgr-style-confirm" data-style="${styleId}">${icon('board', 15)} Switch system</button>
+    </div>`;
+}
+
+function modalHtml() {
+  const md = app.ui.modal;
+  if (!md) return '';
+  let body = '';
+  switch (md.type) {
+    case 'manager-review': body = managerReviewBody(app, md.review); break;
+    case 'manager-season': body = managerSeasonBody(app, md.review); break;
+    case 'manager-player': body = managerPlayerModal(app, md.playerId); break;
+    case 'style-confirm': body = styleConfirmBody(md.styleId); break;
+    case 'career-review': body = careerReviewBody(app, md.review); break;
+    case 'career-decision': body = careerDecisionBody(app, md.pending, md.outcome); break;
+    case 'career-season': body = careerSeasonBody(app, md.review); break;
+    case 'pause': body = pauseModalBody(app); break;
+    case 'halftime': body = halftimeModalBody(app); break;
+    case 'freeplay-result': body = freeplayResultBody(app, app.ui.freeplayResult); break;
+    default: body = '';
+  }
+  return `<div class="modal-backdrop" data-action="backdrop" data-closable="${CLOSABLE.has(md.type) ? '1' : '0'}"><div class="modal m-${md.type}" role="dialog" aria-modal="true">${body}</div></div>`;
+}
+
+function render() {
+  const ui = app.ui;
+  const inMatch = ui.screen === 'match';
+  document.body.classList.toggle('in-match', inMatch);
+  const hud = $('hud-root');
+  if (hud) hud.classList.toggle('hidden', !inMatch);
+  const uiRoot = $('ui-root');
+  if (uiRoot) uiRoot.innerHTML = inMatch ? '' : topbarHtml() + `<main class="screen screen-${ui.screen}">${screenHtml()}</main>`;
+  const modalRoot = $('modal-root');
+  if (modalRoot) modalRoot.innerHTML = modalHtml();
+
+  if (!inMatch && app.view) {
+    app.view.setShowcase(showcaseClub());
+  }
+  if (ui.screen !== app._lastScreen) {
+    if (!inMatch) window.scrollTo(0, 0);
+    app._lastScreen = ui.screen;
+  }
+}
+
+function openModal(md) {
+  app.ui.modal = md;
+  const a = document.activeElement;
+  if (a && a !== document.body) a.blur?.();
+}
+
+// ---------------------------------------------------------------------------
+// Match lifecycle
+// ---------------------------------------------------------------------------
+
+function launchMatch(cfg) {
+  if (!app.view) {
+    showToast('3D view is not available: WebGL could not start in this browser.', false);
+    return false;
+  }
+  const engine = new MatchEngine({
+    userTeam: cfg.userTeam,
+    oppTeam: cfg.oppTeam,
+    minutes: cfg.minutes,
+    difficultyId: cfg.difficultyId,
+    difficulty: DIFFICULTIES[cfg.difficultyId] ?? DIFFICULTIES.pro,
+    userControl: cfg.userControl,
+    userIsHome: cfg.userIsHome,
+    rivalryName: cfg.rivalryName ?? null,
+    seed: cfg.seed,
+  });
+  const ut = cfg.userTeam;
+  const ot = cfg.oppTeam;
+  app.match = {
+    mode: cfg.mode,
+    engine,
+    minutes: cfg.minutes,
+    difficultyId: cfg.difficultyId,
+    userControl: cfg.userControl,
+    isHome: cfg.userIsHome,
+    userClub: { id: ut.clubId, name: ut.name, code: ut.code, shortName: ut.shortName },
+    oppClub: { id: ot.clubId, name: ot.name, code: ot.code, shortName: ot.shortName },
+    label: cfg.label,
+    meta: cfg.meta ?? {},
+    proPosLabel: cfg.proPosLabel ?? null,
+    allEvents: [],
+    lastCmAt: 0,
+    halfShown: false,
+    finished: false,
+    sndThrottle: {},
+  };
+  app.ui.screen = 'match';
+  app.ui.modal = null;
+  resetInput();
+  document.body.classList.add('in-match');
+  const hud = $('hud-root');
+  if (hud) hud.classList.remove('hidden');
+  syncStatic(app);
+  app.view.startMatch(engine);
+  render();
+  updateHud(app, 0);
+}
+
+function leaveMatch(targetScreen) {
+  app.match = null;
+  app.ui.modal = null;
+  app.ui.screen = targetScreen;
+  app._lastScreen = null;
+  resetInput();
+  document.body.classList.remove('in-match');
+  $('hud-root')?.classList.add('hidden');
+}
+
+function startFreeplay() {
+  const fp = freeplayState(app);
+  app.save.freeplay = {
+    clubId: fp.clubId, oppId: fp.oppId, styleId: fp.useDna ? null : fp.styleId,
+    difficultyId: fp.difficultyId, minutes: fp.minutes,
+  };
+  persist();
+  const club = CLUBS[fp.clubId];
+  const opp = CLUBS[fp.oppId];
+  const diff = DIFFICULTIES[fp.difficultyId] ?? DIFFICULTIES.pro;
+  const riv = getRivalryBetween(fp.clubId, fp.oppId);
+  app.save.lastMode = 'freeplay';
+  persist();
+  launchMatch({
+    mode: 'freeplay',
+    userTeam: baseTeam(fp.clubId, fp.styleId, buildClubLineup(fp.clubId, { styleId: fp.styleId })),
+    oppTeam: baseTeam(fp.oppId, opp.playstyle, buildClubLineup(fp.oppId, { styleId: opp.playstyle })),
+    minutes: fp.minutes,
+    difficultyId: fp.difficultyId,
+    userControl: 'team',
+    userIsHome: true,
+    rivalryName: riv?.name ?? null,
+    seed: (Math.floor(Math.random() * 80000) + 137) >>> 0,
+    label: `Freeplay · ${club.shortName} vs ${opp.shortName} · ${diff.name}`,
+    meta: { freeplay: true },
+  });
+}
+
+function startManagerLive() {
+  const st = app.save.manager;
+  if (!st || st.status !== 'active') return;
+  const setup = getManagerMatchSetup(st);
+  if (!setup) return;
+  const info = setup.info;
+  launchMatch({
+    mode: 'manager',
+    userTeam: baseTeam(st.clubId, st.styleId, setup.userLineup),
+    oppTeam: baseTeam(info.oppId, info.opp.playstyle, setup.oppLineup),
+    minutes: app.save.settings.matchMinutes ?? 4,
+    difficultyId: 'pro',
+    userControl: 'team',
+    userIsHome: info.isHome,
+    rivalryName: info.rivalry?.name ?? null,
+    seed: ((st.seed * 31 + st.season * 97 + st.round * 13 + 7) >>> 0),
+    label: `Manager · Matchday ${st.round} · ${info.label}`,
+    meta: { fixtureId: info.fixture.id },
+  });
+}
+
+function startCareerLive() {
+  const st = app.save.career;
+  if (!st || st.status !== 'active') return;
+  const setup = getCareerMatchSetup(st);
+  if (!setup) return;
+  const info = setup.info;
+  launchMatch({
+    mode: 'career',
+    userTeam: baseTeam(st.pro.clubId, st.pro.styleId, setup.userLineup),
+    oppTeam: baseTeam(info.oppId, info.opp.playstyle, setup.oppLineup),
+    minutes: app.save.settings.matchMinutes ?? 4,
+    difficultyId: 'pro',
+    userControl: 'pro',
+    userIsHome: info.isHome,
+    rivalryName: info.rivalry?.name ?? null,
+    seed: ((st.seed * 17 + st.season * 131 + st.round * 29 + st.pro.clubId.length * 5) >>> 0),
+    label: `Player Career · Matchday ${st.round} · ${info.label}`,
+    meta: { fixtureId: info.fixture.id },
+    proPosLabel: st.pro.posLabel ?? POSITIONS[st.pro.position]?.label ?? st.pro.role,
+  });
+}
+
+function extractLiveResult(m) {
+  const eng = m.engine;
+  const goalsFor = [];
+  const goalsAgainst = [];
+  for (const e of m.allEvents) {
+    if (e.type !== 'goal') continue;
+    const g = {
+      playerId: e.scorerId, playerName: e.scorerName, assistId: e.assistId, assistName: e.assistName,
+      minute: e.minute, clubId: e.team === 0 ? m.userClub.id : m.oppClub.id,
+    };
+    if (e.ownGoal) g.ownGoal = true;
+    if (e.team === 0) goalsFor.push(g); else goalsAgainst.push(g);
+  }
+  const s = eng.getMatchStats();
+  const pro = eng.proPlayer;
+  return {
+    fixtureId: m.meta.fixtureId ?? null,
+    oppClubId: m.oppClub.id,
+    isHome: m.isHome,
+    gf: eng.teams[0].score,
+    ga: eng.teams[1].score,
+    goalsFor,
+    goalsAgainst,
+    stats: {
+      possession: [s.possession[0], s.possession[1]],
+      shots: [...s.shots],
+      shotsOnTarget: [...s.shotsOnTarget],
+      passAccuracy: [...s.passAccuracy],
+      corners: [...s.corners],
+    },
+    simulated: false,
+    pro: {
+      rating: pro?.rating ?? 6.5,
+      goals: pro?.stats.goals ?? 0,
+      assists: pro?.stats.assists ?? 0,
+      motm: eng.getMotm()?.id === 'pro',
+      minutesPlayed: 90,
+    },
+  };
+}
+
+function finalizeLive() {
+  const m = app.match;
+  if (!m || m.finished) return;
+  m.finished = true;
+  const eng = m.engine;
+  app.sfx.fulltime();
+  const base = extractLiveResult(m);
+
+  if (m.mode === 'manager') {
+    const st = app.save.manager;
+    const rev = st ? finalizeManagerRound(st, base) : null;
+    persist();
+    leaveMatch('manager');
+    app.ui.tab = 'overview';
+    if (rev) openModal({ type: 'manager-review', review: rev });
+    render();
+    return;
+  }
+  if (m.mode === 'career') {
+    const st = app.save.career;
+    const rev = st ? finalizeCareerRound(st, base) : null;
+    persist();
+    leaveMatch('career');
+    app.ui.tab = 'overview';
+    if (rev) openModal({ type: 'career-review', review: rev });
+    render();
+    return;
+  }
+
+  // Freeplay
+  const motmP = eng.getMotm();
+  const userClub = CLUBS[m.userClub.id];
+  const oppClub = CLUBS[m.oppClub.id];
+  const riv = getRivalryBetween(m.userClub.id, m.oppClub.id);
+  const s = eng.getMatchStats();
+  app.ui.freeplayResult = {
+    ...base,
+    fixtureId: undefined,
+    userClubId: m.userClub.id,
+    oppClubId: m.oppClub.id,
+    userClubName: userClub.name,
+    minutes: m.minutes,
+    rivalry: riv ? { name: riv.name, tagline: riv.tagline, color: riv.color } : null,
+    stats: { ...base.stats, saves: [s.saves?.[0] ?? 0, s.saves?.[1] ?? 0] },
+    motm: motmP ? {
+      name: motmP.name, rating: motmP.rating,
+      teamName: (motmP.teamIndex === 0 ? userClub : oppClub).shortName,
+    } : null,
+    topRatings: [...eng.getUserRatings()].sort((a, b) => b.rating - a.rating).slice(0, 4),
+  };
+  leaveMatch('home');
+  openModal({ type: 'freeplay-result' });
+  app.sfx.crowd('cheer');
+  render();
+}
+
+function forfeitMatch() {
+  const m = app.match;
+  if (!m) return;
+  if (m.mode === 'manager' && app.save.manager?.status === 'active') {
+    const st = app.save.manager;
+    const res = simulateManagerMatch(st);
+    const rev = res ? finalizeManagerRound(st, res) : null;
+    persist();
+    leaveMatch('manager');
+    app.ui.tab = 'overview';
+    if (rev) openModal({ type: 'manager-review', review: rev });
+    app.sfx.whistle(true);
+    render();
+  } else if (m.mode === 'career' && app.save.career?.status === 'active') {
+    const st = app.save.career;
+    const res = simulateCareerMatch(st);
+    const rev = res ? finalizeCareerRound(st, res) : null;
+    persist();
+    leaveMatch('career');
+    app.ui.tab = 'overview';
+    if (rev) openModal({ type: 'career-review', review: rev });
+    app.sfx.whistle(true);
+    render();
+  } else {
+    leaveMatch('freeplay-setup');
+    app.sfx.back();
+    render();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Match events → commentary, sound, camera
+// ---------------------------------------------------------------------------
+
+function processEvents(evs) {
+  const m = app.match;
+  if (!m) return;
+  const eng = m.engine;
+  const now = performance.now();
+  const userS = m.userClub.shortName;
+  const oppS = m.oppClub.shortName;
+  const say = (text, tone = 'info', gap = 1200, force = false) => {
+    if (!force && now - m.lastCmAt < gap) return;
+    m.lastCmAt = now;
+    addCommentary(app, text, tone);
+  };
+  const snd = (key, gap = 0.25) => {
+    if ((m.sndThrottle[key] ?? 0) > now) return;
+    m.sndThrottle[key] = now + gap * 1000;
+    if (app.sfx[key]) app.sfx[key]();
+  };
+
+  for (const ev of evs) {
+    m.allEvents.push(ev);
+    switch (ev.type) {
+      case 'kickoff': {
+        if (ev.opening) {
+          const venue = CLUBS[m.isHome ? m.userClub.id : m.oppClub.id].stadium;
+          showBanner(app, 'KICK-OFF', 'kick', 1100);
+          addCommentary(app, `${userS} vs ${oppS} — we are under way at ${venue}.`, 'info');
+          m.lastCmAt = now;
+          app.sfx.whistle(false);
+        } else if (eng.half === 2) {
+          say(`${ev.team === 0 ? userS : oppS} restart for the second half.`, 'info', 400);
+        }
+        break;
+      }
+      case 'goal': {
+        const isUser = ev.team === 0;
+        const score = `${eng.teams[0].score}-${eng.teams[1].score}`;
+        const isPro = ev.scorerId === 'pro';
+        if (isUser) {
+          showBanner(app, isPro ? 'GOAL! YOUR GOAL!' : 'GOAL!', 'goal', 1900);
+          addCommentary(app, `${ev.minute}' GOAL! ${ev.scorerName}${ev.ownGoal ? ' (own goal)' : ''}${ev.assistName ? ` — assist ${ev.assistName}` : ''}. ${userS} ${score} ${oppS}.`, 'goal');
+          app.sfx.goal();
+          app.view.pulse(0.95);
+        } else {
+          showBanner(app, 'CONCEDED', 'concede', 1500);
+          addCommentary(app, `${ev.minute}' Goal for ${oppS}: ${ev.scorerName}${ev.assistName ? ` (assist ${ev.assistName})` : ''}. ${userS} ${score} ${oppS}.`, 'concede');
+          app.sfx.crowd('groan');
+          app.view.pulse(0.45);
+        }
+        m.lastCmAt = performance.now();
+        break;
+      }
+      case 'shot': {
+        if (ev.user) {
+          const p = eng.playersById[ev.playerId];
+          say(`Shot from ${p?.name ?? 'you'}!`, 'chance', 700);
+          snd('kick', 0.2);
+        }
+        break;
+      }
+      case 'save': {
+        const gk = eng.playersById[ev.playerId];
+        if (ev.team === 1) {
+          say(`Saved! ${gk?.name ?? 'The keeper'} keeps it out${ev.catch ? '' : ' — parried away'}.`, 'chance', 500);
+          app.sfx.save();
+          app.view.pulse(0.2);
+        } else {
+          say(`Save! ${gk?.name ?? 'Your keeper'} denies ${oppS}.`, 'good', 900);
+          snd('save', 0.3);
+        }
+        break;
+      }
+      case 'post': {
+        say('Off the woodwork!', 'chance', 0, true);
+        m.lastCmAt = performance.now();
+        app.sfx.post();
+        app.view.pulse(0.5);
+        break;
+      }
+      case 'corner': {
+        say(ev.team === 0 ? `Corner to ${userS}.` : `Corner to ${oppS}.`, 'info', 1500);
+        break;
+      }
+      case 'steal': {
+        if (ev.team === 0) {
+          const p = eng.playersById[ev.playerId];
+          say(`Won back by ${p?.name ?? userS}!`, 'good', 1700);
+          snd('tackle', 0.3);
+        }
+        break;
+      }
+      case 'intercept': {
+        const p = eng.playersById[ev.playerId];
+        if (ev.team === 0) say(`Intercepted by ${p?.name ?? userS}!`, 'good', 1600);
+        else say(`Cut out by ${oppS}.`, 'warn', 1800);
+        break;
+      }
+      case 'tackleStart': {
+        const p = eng.playersById[ev.playerId];
+        if (p && p.teamIndex === 0) snd('tackle', 0.25);
+        break;
+      }
+      case 'pass': {
+        if (ev.user) snd('pass', 0.08);
+        break;
+      }
+      case 'call': {
+        say('You call for the pass!', 'info', 0);
+        m.lastCmAt = performance.now();
+        break;
+      }
+      case 'callDenied': {
+        say('Too far to call for it.', 'warn', 300);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+}
+
+function buildInput() {
+  const k = app.keys;
+  const inp = app.input;
+  let mx = 0;
+  let mz = 0;
+  if (k.has('KeyA') || k.has('ArrowLeft')) mx -= 1;
+  if (k.has('KeyD') || k.has('ArrowRight')) mx += 1;
+  if (k.has('KeyW') || k.has('ArrowUp')) mz += 1;
+  if (k.has('KeyS') || k.has('ArrowDown')) mz -= 1;
+  let sprint = k.has('ShiftLeft') || k.has('ShiftRight');
+  if (app.touch?.active) {
+    mx = app.touch.mx;
+    mz = app.touch.mz;
+    if (Math.hypot(mx, mz) > 0.94) sprint = true;
+  }
+  const len = Math.hypot(mx, mz);
+  if (len > 1) { mx /= len; mz /= len; }
+  return {
+    mx, mz, sprint,
+    pass: inp.passEdge,
+    switchPlayer: inp.switchEdge,
+    shootHeld: inp.shootHeld,
+    shootDown: inp.shootDownEdge,
+    shootUp: inp.shootUpEdge,
+  };
+}
+
+function clearEdges() {
+  const inp = app.input;
+  inp.passEdge = false;
+  inp.switchEdge = false;
+  inp.shootDownEdge = false;
+  inp.shootUpEdge = false;
+}
+
+// ---------------------------------------------------------------------------
+// Main loop
+// ---------------------------------------------------------------------------
+
+let lastT = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, Math.max(0, (now - lastT) / 1000));
+  lastT = now;
+  if (!app.view) return;
+
+  if (app.match && app.ui.screen === 'match') {
+    const m = app.match;
+    const eng = m.engine;
+    if (!m.finished && !app.ui.modal && eng.phase !== 'halftime' && eng.phase !== 'fulltime') {
+      const input = buildInput(m);
+      eng.step(dt, input);
+      clearEdges();
+      const evs = eng.drainEvents();
+      if (evs.length) processEvents(evs);
+      if (app.match !== m) return; // safety if finalize changed screens
+      if (eng.phase === 'halftime' && !m.halfShown) {
+        m.halfShown = true;
+        openModal({ type: 'halftime' });
+        app.sfx.whistle(false);
+        render();
+      } else if (eng.phase === 'fulltime' && !m.finished) {
+        finalizeLive();
+        return;
+      }
+    }
+    app.view.updateMatch(dt, eng);
+    updateHud(app, dt);
+  } else if (app.view.mode === 'showcase') {
+    app.view.updateShowcase(dt);
+  }
+  app.view.render();
+}
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+
+function togglePause() {
+  if (app.ui.screen !== 'match' || !app.match) return;
+  const md = app.ui.modal;
+  if (!md || md.type === 'pause') {
+    if (!md) { openModal({ type: 'pause' }); resetInput(); } else { app.ui.modal = null; resetInput(); }
+    app.sfx.click();
+    render();
+  }
+}
+
+function toggleSound() {
+  app.save.settings.sound = !app.save.settings.sound;
+  app.sfx.setEnabled(app.save.settings.sound);
+  persist();
+  refreshHudSound(app);
+  app.sfx.click();
+  render();
+}
+
+function handleEsc() {
+  const t = document.activeElement;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) { t.blur(); return; }
+  const md = app.ui.modal;
+  if (md) {
+    if (md.type === 'pause') { app.ui.modal = null; resetInput(); app.sfx.back(); render(); return; }
+    if (CLOSABLE.has(md.type)) { app.ui.modal = null; app.sfx.back(); render(); }
+    return;
+  }
+  if (app.ui.screen === 'match') {
+    openModal({ type: 'pause' });
+    resetInput();
+    app.sfx.click();
+    render();
+  }
+}
+
+function handleAction(action, el, e) {
+  const ui = app.ui;
+  const save = app.save;
+  switch (action) {
+    // ---- global -----------------------------------------------------------
+    case 'nav-home':
+      if (ui.screen === 'match') { leaveMatch('home'); } else { ui.screen = 'home'; ui.modal = null; ui.tab = 'overview'; }
+      save.lastMode = null; persist(); app.sfx.back(); render();
+      break;
+    case 'toggle-sound':
+    case 'hud-sound':
+      toggleSound();
+      break;
+    case 'toggle-pause':
+      togglePause();
+      break;
+    case 'close-modal':
+      if (ui.modal && CLOSABLE.has(ui.modal.type)) { ui.modal = null; app.sfx.back(); render(); }
+      break;
+    case 'backdrop':
+      if (e.target === el && el.dataset.closable === '1' && ui.modal) { ui.modal = null; app.sfx.back(); render(); }
+      break;
+    case 'set-minutes': {
+      const v = Number(el.dataset.value);
+      if ([2, 4, 6].includes(v)) { save.settings.matchMinutes = v; persist(); app.sfx.click(); render(); }
+      break;
+    }
+    case 'hud-touch-toggle': {
+      const hud = $('hud-root');
+      if (hud) hud.classList.toggle('touch-on');
+      app.sfx.click();
+      render();
+      break;
+    }
+
+    // ---- Manager ----------------------------------------------------------
+    case 'open-manager':
+      if (!save.manager) break;
+      ui.screen = 'manager'; ui.tab = 'overview'; ui.modal = null; save.lastMode = 'manager'; persist(); app.sfx.confirm(); render();
+      break;
+    case 'new-manager':
+      ui.mgrDraft = { name: '', archetypeId: 'motivator', clubId: 'redhaven' };
+      ui.mgrReplace = !!save.manager;
+      ui.screen = 'manager-setup'; ui.modal = null; app.sfx.click(); render();
+      break;
+    case 'mgr-arch':
+      ui.mgrDraft.archetypeId = el.dataset.id; app.sfx.click(); render();
+      break;
+    case 'mgr-club':
+      ui.mgrDraft.clubId = el.dataset.club; app.sfx.click(); render();
+      break;
+    case 'start-manager': {
+      const st = createManagerState({
+        managerName: (ui.mgrDraft.name ?? '').trim() || 'Alex Manager',
+        archetypeId: ui.mgrDraft.archetypeId,
+        clubId: ui.mgrDraft.clubId,
+        seed: (Date.now() % 90000) + 17,
+      });
+      save.manager = st; save.lastMode = 'manager'; ui.mgrReplace = false; persist();
+      ui.screen = 'manager'; ui.tab = 'overview'; ui.modal = null; app.sfx.confirm(); render();
+      break;
+    }
+    case 'mgr-tab':
+      ui.tab = el.dataset.tab || 'overview'; app.sfx.click(); render();
+      break;
+    case 'mgr-play':
+      app.sfx.confirm(); startManagerLive();
+      break;
+    case 'mgr-sim': {
+      const st = save.manager;
+      if (!st || st.status !== 'active') break;
+      const res = simulateManagerMatch(st);
+      const rev = res ? finalizeManagerRound(st, res) : null;
+      if (rev) {
+        persist(); ui.tab = 'overview';
+        openModal({ type: 'manager-review', review: rev });
+        app.sfx.whistle(false); render();
+      }
+      break;
+    }
+    case 'mgr-focus': {
+      const st = save.manager; if (!st) break;
+      st.trainingFocus = el.dataset.id; persist(); app.sfx.click(); render();
+      break;
+    }
+    case 'mgr-talk': {
+      const st = save.manager; if (!st) break;
+      st.teamTalk = el.dataset.id; persist(); app.sfx.click(); render();
+      break;
+    }
+    case 'mgr-style': {
+      const st = save.manager; if (!st) break;
+      const sid = el.dataset.style;
+      if (!sid || sid === st.styleId) break;
+      openModal({ type: 'style-confirm', styleId: sid }); app.sfx.click(); render();
+      break;
+    }
+    case 'mgr-style-confirm': {
+      const st = save.manager; if (!st) break;
+      const sid = el.dataset.style;
+      const ok = setManagerStyle(st, sid);
+      persist();
+      ui.modal = null;
+      app.sfx[ok ? 'confirm' : 'back']();
+      showToast(ok ? `New system: ${styleName(sid)}. Familiarity ${Math.round(st.familiarity)}%.` : 'That system is already in use.', ok);
+      render();
+      break;
+    }
+    case 'mgr-player':
+      openModal({ type: 'manager-player', playerId: el.dataset.id }); app.sfx.click(); render();
+      break;
+    case 'mgr-show-season': {
+      const st = save.manager;
+      if (st?.seasonReview) { openModal({ type: 'manager-season', review: st.seasonReview }); app.sfx.click(); render(); }
+      break;
+    }
+    case 'mgr-next-season': {
+      const st = save.manager;
+      if (!st) break;
+      const ok = startNextManagerSeason(st);
+      if (ok) {
+        persist(); ui.modal = null; ui.tab = 'overview'; app.sfx.confirm(); render();
+      } else app.sfx.back();
+      break;
+    }
+
+    // ---- Career -----------------------------------------------------------
+    case 'open-career':
+      if (!save.career) break;
+      ui.screen = 'career'; ui.tab = 'overview'; ui.modal = null; save.lastMode = 'career'; persist(); app.sfx.confirm(); render();
+      break;
+    case 'new-career':
+      ui.careerDraft = { name: '', position: 'ST', originId: 'dockyard', styleId: ORIGINS.dockyard.recommendedStyle, clubId: 'redhaven' };
+      ui.carReplace = !!save.career;
+      ui.screen = 'career-setup'; ui.modal = null; app.sfx.click(); render();
+      break;
+    case 'car-random-name': {
+      ui.careerDraft.name = randomProName();
+      app.sfx.click(); render();
+      break;
+    }
+    case 'car-pos':
+      ui.careerDraft.position = el.dataset.id; app.sfx.click(); render();
+      break;
+    case 'car-origin': {
+      const id = el.dataset.id;
+      const o = ORIGINS[id];
+      if (!o) break;
+      ui.careerDraft.originId = id;
+      ui.careerDraft.styleId = o.recommendedStyle;
+      app.sfx.click(); render();
+      break;
+    }
+    case 'car-style':
+      if (PLAYSTYLES[el.dataset.style]) { ui.careerDraft.styleId = el.dataset.style; app.sfx.click(); render(); }
+      break;
+    case 'car-club':
+      ui.careerDraft.clubId = el.dataset.club; app.sfx.click(); render();
+      break;
+    case 'start-career': {
+      const d = ui.careerDraft;
+      const name = (d.name ?? '').trim();
+      if (name.length < 2) { showToast('Give your player a name first (2+ letters).', false); break; }
+      const st = createCareerState({
+        name, position: d.position, originId: d.originId, styleId: d.styleId, clubId: d.clubId,
+        seed: (Date.now() % 90000) + 23,
+      });
+      save.career = st; save.lastMode = 'career'; ui.carReplace = false; persist();
+      ui.screen = 'career'; ui.tab = 'overview'; ui.modal = null; app.sfx.confirm(); render();
+      break;
+    }
+    case 'car-tab':
+      ui.tab = el.dataset.tab || 'overview'; app.sfx.click(); render();
+      break;
+    case 'car-play':
+      app.sfx.confirm(); startCareerLive();
+      break;
+    case 'car-sim': {
+      const st = save.career;
+      if (!st || st.status !== 'active') break;
+      const res = simulateCareerMatch(st);
+      const rev = res ? finalizeCareerRound(st, res) : null;
+      if (rev) {
+        persist(); ui.tab = 'overview';
+        openModal({ type: 'career-review', review: rev });
+        app.sfx.whistle(false); render();
+      }
+      break;
+    }
+    case 'upgrade-attr': {
+      const st = save.career; if (!st) break;
+      const r = upgradeProAttribute(st, el.dataset.key);
+      if (r.ok) { persist(); app.sfx.confirm(); showToast(r.msg, true); } else { app.sfx.back(); showToast(r.msg, false); }
+      render();
+      break;
+    }
+    case 'car-decision': {
+      const st = save.career;
+      const md = ui.modal;
+      if (!st || !md || md.type !== 'career-decision' || md.outcome) break;
+      const out = resolveCareerDecision(st, Number(el.dataset.opt));
+      if (!out) break;
+      persist();
+      ui.modal = { type: 'career-decision', pending: md.pending, outcome: out };
+      app.sfx.confirm(); render();
+      break;
+    }
+    case 'car-show-season': {
+      const st = save.career;
+      if (st?.seasonReview) { openModal({ type: 'career-season', review: st.seasonReview }); app.sfx.click(); render(); }
+      break;
+    }
+    case 'car-next-season': {
+      const st = save.career; if (!st) break;
+      const clubId = el.dataset.club || null;
+      const ok = startNextCareerSeason(st, clubId);
+      if (ok) {
+        persist(); ui.modal = null; ui.tab = 'overview'; app.sfx.confirm(); render();
+      } else app.sfx.back();
+      break;
+    }
+
+    // ---- Freeplay ---------------------------------------------------------
+    case 'go-freeplay':
+      ui.screen = 'freeplay-setup'; ui.modal = null; app.sfx.click(); render();
+      break;
+    case 'fp-club': {
+      const fp = save.freeplay;
+      const id = el.dataset.club;
+      if (!CLUBS[id]) break;
+      fp.clubId = id;
+      if (fp.oppId === id) fp.oppId = CLUB_IDS.find((c) => c !== id);
+      fp.styleId = null;
+      persist(); app.sfx.click(); render();
+      break;
+    }
+    case 'fp-opp': {
+      const fp = save.freeplay;
+      const id = el.dataset.club;
+      if (!CLUBS[id]) break;
+      if (id === fp.clubId) {
+        const oldOpp = fp.oppId;
+        fp.oppId = id; fp.clubId = oldOpp; fp.styleId = null;
+      } else fp.oppId = id;
+      persist(); app.sfx.click(); render();
+      break;
+    }
+    case 'fp-style': {
+      const sid = el.dataset.style || null;
+      save.freeplay.styleId = sid && PLAYSTYLES[sid] ? sid : null;
+      persist(); app.sfx.click(); render();
+      break;
+    }
+    case 'fp-diff': {
+      const id = el.dataset.value;
+      if (DIFFICULTIES[id]) { save.freeplay.difficultyId = id; persist(); app.sfx.click(); render(); }
+      break;
+    }
+    case 'fp-min': {
+      const v = Number(el.dataset.value);
+      if ([2, 3, 4, 6].includes(v)) { save.freeplay.minutes = v; persist(); app.sfx.click(); render(); }
+      break;
+    }
+    case 'start-freeplay':
+      app.sfx.confirm(); startFreeplay();
+      break;
+    case 'fp-rematch':
+      if (app.match) break;
+      ui.modal = null; app.sfx.confirm(); startFreeplay();
+      break;
+    case 'fp-change':
+      ui.modal = null; ui.screen = 'freeplay-setup'; app.sfx.back(); render();
+      break;
+
+    // ---- In-match / post-match --------------------------------------------
+    case 'start-second-half': {
+      const m = app.match;
+      if (!m || ui.modal?.type !== 'halftime') break;
+      ui.modal = null;
+      resetInput();
+      app.sfx.whistle(false);
+      m.engine.resumeSecondHalf();
+      render();
+      break;
+    }
+    case 'quit-match':
+      forfeitMatch();
+      break;
+    case 'post-continue': {
+      const md = ui.modal;
+      if (!md) break;
+      if (md.type === 'manager-review') {
+        const st = save.manager;
+        if (st && (st.status === 'sacked' || st.status === 'season-end') && st.seasonReview) {
+          ui.modal = { type: 'manager-season', review: st.seasonReview };
+        } else ui.modal = null;
+      } else if (md.type === 'career-review') {
+        const st = save.career;
+        if (st && st.pendingDecision) ui.modal = { type: 'career-decision', pending: st.pendingDecision };
+        else if (st && st.status === 'season-end' && st.seasonReview) ui.modal = { type: 'career-season', review: st.seasonReview };
+        else ui.modal = null;
+      } else ui.modal = null;
+      app.sfx.click(); render();
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Delegated events + keyboard
+// ---------------------------------------------------------------------------
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]');
+  if (!el || el.disabled) return;
+  app.sfx.unlock();
+  handleAction(el.dataset.action, el, e);
+});
+
+document.addEventListener('input', (e) => {
+  const bind = e.target?.dataset?.bind;
+  if (!bind) return;
+  const v = e.target.value;
+  if (bind === 'mgr-name') app.ui.mgrDraft.name = v;
+  else if (bind === 'car-name') {
+    app.ui.careerDraft.name = v;
+    const nameOk = v.trim().length >= 2;
+    const nameEl = document.querySelector('[data-live="pro-name"]');
+    if (nameEl) nameEl.textContent = v.trim() || 'Your Pro';
+    const warn = document.querySelector('[data-live="name-warn"]');
+    if (warn) warn.hidden = nameOk;
+    const btn = document.querySelector('[data-live="start"]');
+    if (btn) btn.disabled = !nameOk;
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  const t = e.target;
+  const tag = (t?.tagName || '').toLowerCase();
+  const typing = tag === 'input' || tag === 'textarea' || t?.isContentEditable;
+
+  if (e.code === 'Escape') {
+    handleEsc();
+    return;
+  }
+  if (app.ui.screen !== 'match' || typing) return;
+  if (e.repeat) {
+    if (['Space', 'KeyF', 'KeyQ', 'KeyP', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+    return;
+  }
+  switch (e.code) {
+    case 'KeyW': case 'KeyA': case 'KeyS': case 'KeyD':
+    case 'ArrowUp': case 'ArrowDown': case 'ArrowLeft': case 'ArrowRight':
+    case 'ShiftLeft': case 'ShiftRight':
+      app.keys.add(e.code);
+      e.preventDefault();
+      break;
+    case 'KeyF':
+      app.input.shootHeld = true;
+      app.input.shootDownEdge = true;
+      e.preventDefault();
+      break;
+    case 'Space':
+      app.input.passEdge = true;
+      e.preventDefault();
+      break;
+    case 'KeyQ':
+      app.input.switchEdge = true;
+      e.preventDefault();
+      break;
+    case 'KeyP':
+      togglePause();
+      e.preventDefault();
+      break;
+    case 'KeyM':
+      toggleSound();
+      break;
+    default:
+      break;
+  }
+});
+
+document.addEventListener('keyup', (e) => {
+  app.keys.delete(e.code);
+  if (e.code === 'KeyF' && app.input.shootHeld) {
+    app.input.shootHeld = false;
+    app.input.shootUpEdge = true;
+  }
+});
+
+window.addEventListener('blur', () => {
+  app.keys.clear();
+  if (app.input.shootHeld) {
+    app.input.shootHeld = false;
+    app.input.shootUpEdge = true;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+
+function init() {
+  app.sfx = new Sfx();
+  app.sfx.setEnabled(app.save.settings.sound !== false);
+  try {
+    app.view = new MatchView($('stage-canvas'));
+  } catch (err) {
+    console.error('WebGL could not start:', err);
+    app.view = null;
+    document.body.classList.add('no-webgl');
+    const note = document.createElement('div');
+    note.className = 'webgl-note';
+    note.setAttribute('role', 'alert');
+    note.innerHTML = `${icon('info', 18)} <div><b>3D view is not available.</b><span>POLYFC could not start WebGL in this browser. Turn on hardware acceleration or try another browser, then reload. Simulation modes still work.</span></div>`;
+    document.body.appendChild(note);
+  }
+  mountHud(app);
+  render();
+  requestAnimationFrame((t) => { lastT = t; requestAnimationFrame(frame); });
+}
+
+init();
+
+// Expose for debugging in the console only.
+window.__polyfc = app;

@@ -1,0 +1,611 @@
+// AI for the live 7-a-side match: pressing assignments, off-ball movement,
+// formation shape per playstyle, on-ball dribbling, passing, crossing and
+// shooting decisions, plus goalkeeper positioning and distribution.
+// Methods are mixed into MatchEngine.prototype by match.js.
+
+import {
+  FIELD, BASE_X, clamp, dist2, baseSpeed, staminaFactor, laneStats, norm2,
+} from './match-helpers.js';
+
+export default {
+  // -----------------------------------------------------------------------
+  // Off-ball assignments
+  // -----------------------------------------------------------------------
+
+  computeAssignments(t, possTeam) {
+    const pressers = new Set();
+    const res = { pressers, primary: null, cover: null };
+    const out = t.outfield;
+    if (!out.length || possTeam === t.index) return res;
+    const b = this.ball;
+    const activeUser = this.userControl !== 'ai' ? this.activePlayer() : null;
+    let pool = out.filter((p) => p.stunTimer <= 0.15);
+    if (activeUser) {
+      const withoutUser = pool.filter((p) => p !== activeUser);
+      if (withoutUser.length) pool = withoutUser;
+    }
+    if (!pool.length) pool = out;
+    const px = b.owner ? b.owner.x + b.owner.vx * 0.12 : b.x + b.vx * 0.15;
+    const pz = b.owner ? b.owner.z + b.owner.vz * 0.12 : b.z + b.vz * 0.15;
+    const sorted = [...pool].sort((a, c) => dist2(a.x, a.z, px, pz) - dist2(c.x, c.z, px, pz));
+    const style = t.style;
+    // A high press sends a primary hunter after the ball and a second player to
+    // cover the nearest passing lane. Other styles send one presser.
+    let want = style.press >= 1.25 ? 2 : 1;
+    if (possTeam === null) want = 2;
+    const setP = this.setPiece;
+    if (setP && setP.team !== t.index) {
+      if (setP.type === 'corner' || setP.type === 'goalkick') want = 0;
+      else want = 1;
+    }
+    want = Math.min(want, sorted.length);
+    const chosen = [];
+    for (let i = 0; i < sorted.length && chosen.length < want; i++) {
+      const cand = sorted[i];
+      // Try not to pull both centre-backs out of shape on the same press.
+      if (chosen.length === 1 && want === 2 && cand.role === 'DEF' && chosen[0].role === 'DEF' && sorted.length > 2) {
+        const alt = sorted.find((p, idx) => idx > i && p.role !== 'DEF');
+        if (alt) { chosen.push(alt); continue; }
+      }
+      chosen.push(cand);
+    }
+    for (const p of chosen) pressers.add(p);
+    res.primary = chosen[0] ?? null;
+    res.cover = chosen[1] ?? null;
+    return res;
+  },
+
+  // -----------------------------------------------------------------------
+  // Steering helper
+  // -----------------------------------------------------------------------
+
+  steer(p, tx, tz, speedMul = 1, sprint = false, arrive = 0.45, dt = 1 / 60) {
+    if (p.stunTimer > 0) { p.vx = 0; p.vz = 0; p.sprinting = false; return; }
+    if (p.lungeTimer > 0 || p.slideTimer > 0) return;
+    let dx = tx - p.x;
+    let dz = tz - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d < arrive) {
+      const damp = Math.max(0, 1 - dt * 10);
+      p.vx *= damp; p.vz *= damp; p.sprinting = false;
+      return;
+    }
+    dx /= d; dz /= d;
+    const style = p.team.style;
+    let sp = baseSpeed(p) * staminaFactor(p) * speedMul * (style.sprint ?? 1);
+    const canSprint = sprint && p.stamina > 5;
+    if (canSprint) sp *= 1.22;
+    if (p.teamIndex === 1) sp *= this.diff.aiSpeed;
+    if (p.kickTimer > 0) sp *= 0.7;
+    const k = Math.min(1, dt * 14);
+    p.vx += (dx * sp - p.vx) * k;
+    p.vz += (dz * sp - p.vz) * k;
+    p.sprinting = canSprint;
+  },
+
+  nearestOppDist(p) {
+    let best = Infinity;
+    for (const o of this.teams[1 - p.teamIndex].outfield) {
+      const d = Math.hypot(o.x - p.x, o.z - p.z);
+      if (d < best) best = d;
+    }
+    return best;
+  },
+
+  // -----------------------------------------------------------------------
+  // Off-ball movement
+  // -----------------------------------------------------------------------
+
+  aiControlPlayer(p, dt) {
+    if (p.isGK) { this.gkControl(p, dt); return; }
+    if (p.stunTimer > 0) { p.vx = 0; p.vz = 0; p.sprinting = false; return; }
+    if (p.lungeTimer > 0 || p.slideTimer > 0) return;
+    const b = this.ball;
+    const t = p.team;
+    if (b.owner === p) { this.ownerDribble(p, dt); return; }
+
+    const possTeam = this.getPossTeam();
+
+    // Run onto an incoming pass aimed at this player.
+    if (b.inPass && b.passTeam === t.index && b.passTargetId === p.id) {
+      const dist = Math.hypot(b.x - p.x, b.z - p.z);
+      const ballSpeed = Math.max(11, Math.hypot(b.vx, b.vz) || 14);
+      const lead = clamp(dist / ballSpeed, 0.04, 0.75);
+      this.steer(
+        p,
+        clamp(b.x + b.vx * lead, -FIELD.halfW + 0.5, FIELD.halfW - 0.5),
+        clamp(b.z + b.vz * lead, -FIELD.halfL + 0.7, FIELD.halfL - 0.7),
+        1.05, dist > 7, 0.08, dt,
+      );
+      return;
+    }
+
+    const setP = this.setPiece;
+
+    // Attacking shape and runs.
+    if (possTeam === t.index) {
+      const ft = this.formationTarget(p, true, t);
+      let sprint = false;
+      if (setP && setP.type === 'corner' && setP.team === t.index) sprint = p.role === 'FWD';
+      else if (t.counterTimer > 0 && p.role !== 'DEF') sprint = true;
+      else if (ft.dist > 9 && p.stamina > 35) sprint = true;
+      this.steer(p, ft.x, ft.z, 0.96, sprint, 0.7, dt);
+      return;
+    }
+
+    // Defending / loose ball: assigned pressers hunt the ball.
+    const asg = this.assignments[t.index];
+    if (asg && asg.pressers?.has(p)) {
+      const o = b.owner;
+      if (asg.cover === p && o && o.teamIndex !== t.index) {
+        // Cover player: block the nearest passing lane to the carrier.
+        let mark = null;
+        let md = Infinity;
+        for (const tm of this.teams[1 - t.index].outfield) {
+          if (tm === o) continue;
+          const d = Math.hypot(tm.x - o.x, tm.z - o.z);
+          if (d < md) { md = d; mark = tm; }
+        }
+        if (mark && md < 20) {
+          this.steer(
+            p,
+            clamp(mark.x * 0.75 + o.x * 0.25, -FIELD.halfW + 0.6, FIELD.halfW - 0.6),
+            clamp(mark.z * 0.75 + o.z * 0.25 - t.attackDir * 0.6, -FIELD.halfL + 0.8, FIELD.halfL - 0.8),
+            0.98, md > 6 && p.stamina > 15, 0.35, dt,
+          );
+          return;
+        }
+      }
+      let tx = b.x + b.vx * 0.2;
+      let tz = b.z + b.vz * 0.2;
+      if (o) { tx = o.x + o.vx * 0.14; tz = o.z + o.vz * 0.14; }
+      const d = Math.hypot(tx - p.x, tz - p.z);
+      const pressMul = 0.97 + ((t.style.press ?? 1) - 1) * 0.06;
+      this.steer(
+        p,
+        clamp(tx, -FIELD.halfW + 0.6, FIELD.halfW - 0.6),
+        clamp(tz, -FIELD.halfL + 0.8, FIELD.halfL - 0.8),
+        pressMul, d > 2.4 && p.stamina > 12, 0.05, dt,
+      );
+      return;
+    }
+
+    const ft = this.formationTarget(p, false, t);
+    const ballNear = Math.hypot(b.x - p.x, b.z - p.z) < 6 && possTeam === null;
+    this.steer(p, ft.x, ft.z, 0.94, ballNear || (ft.dist > 11 && p.stamina > 40), 0.7, dt);
+  },
+
+  formationTarget(p, inPoss, t) {
+    const style = t.style;
+    const f = style.formation;
+    const b = this.ball;
+    const dir = t.attackDir;
+    const halfL = FIELD.halfL;
+    const halfW = FIELD.halfW;
+    const table = inPoss ? f.attack : f.defend;
+    const prog = table[p.role] ?? 0.45;
+    const width = inPoss ? f.width : f.width * 0.86;
+    let tx = (BASE_X[p.role]?.[p.slot] ?? 0) * width * dir;
+    let tz = (-halfL + prog * 2 * halfL) * dir;
+    const setP = this.setPiece;
+    let sprint = false;
+
+    if (inPoss) {
+      if (setP && setP.team === t.index && setP.type === 'corner' && p.id !== setP.takerId) {
+        if (p.role === 'FWD') {
+          return { x: p.slot === 0 ? -2.4 : 2.8, z: dir * (halfL - 5.6), dist: 0, sprint: true };
+        }
+        if (p.role === 'MID') {
+          return { x: p.slot === 0 ? 0.6 : -6.8, z: dir * (halfL - (p.slot === 0 ? 9 : 12)), dist: 0, sprint: false };
+        }
+        return { x: p.slot === 0 ? -8 : 8, z: dir * (halfL - 15), dist: 0, sprint: false };
+      }
+
+      // High-support styles stay close to the ball to offer short options.
+      const shift = 0.12 + f.lineShift * 0.2 + Math.max(0, style.support - 1) * 0.22;
+      tz += (b.z - tz) * shift;
+      if (p.role !== 'DEF') tz += dir * (style.support - 0.8) * 3.0;
+      tx += (b.x - tx) * (0.16 + Math.max(0, style.support - 1) * 0.2);
+      const finalThird = b.z * dir > 9;
+
+      if (p.role === 'FWD') {
+        const deep = b.z * dir;
+        if (deep > 17) {
+          // Hover around the edge of the box, then attack the six-yard area
+          // once the ball is already deep.
+          const inBox = deep > 24;
+          const targetX = p.slot === 0 ? -2.6 : 3.2;
+          const runZ = inBox ? halfL - 6.8 : halfL - 11.6;
+          tx += (targetX - tx) * (inBox ? 0.65 : 0.45);
+          tz += (dir * runZ - tz) * 0.45;
+        } else if (style.width > 1.15) {
+          tx = (p.slot === 1 ? 14.8 : -4.5) * dir;
+          tz = Math.max(tz * dir, 6) * dir;
+        }
+        // There is no offside rule here, so keep forwards in line with the ball
+        // instead of letting them camp unmarked on the goal line.
+        const maxAdvance = 8.5 + (t.counterTimer > 0 ? 5 : 0);
+        if ((tz - b.z) * dir > maxAdvance) tz = b.z + dir * maxAdvance;
+        if (t.counterTimer > 0) { tz += dir * 2.2; sprint = true; }
+      } else if (p.role === 'MID') {
+        tz += dir * (style.support - 1) * 9;
+        tx += (b.x - tx) * 0.14;
+        if (style.cross > 0.7 && p.slot === 1 && !finalThird) tx += dir * (p.x >= b.x ? 4.5 : -4.5);
+        if (t.counterTimer > 0) { tz += dir * 4; sprint = true; }
+      } else {
+        tz += dir * (style.support - 1) * 2.5;
+        if (t.counterTimer > 0) tz += dir * 2;
+      }
+
+      // Leave room for the ball carrier.
+      if (p.role !== 'FWD') {
+        const dx = tx - b.x;
+        const dz = tz - b.z;
+        const dball = Math.hypot(dx, dz);
+        if (dball < 4.4) {
+          const k = dball < 0.01 ? 4.4 : 4.4 / dball;
+          tx = b.x + (dball < 0.01 ? 1 : dx * k);
+          tz = b.z + (dball < 0.01 ? 2 : dz * k);
+        }
+      }
+    } else if (setP && setP.team !== t.index && setP.type === 'corner') {
+      const ownGoalZ = -dir * halfL;
+      if (p.role === 'FWD') {
+        tx = p.slot === 0 ? -2.2 : 2.6;
+        tz = ownGoalZ + dir * (5.2 + p.slot * 1.3);
+      } else if (p.role === 'MID') {
+        tx = p.slot === 0 ? -4.8 : 5.4;
+        tz = ownGoalZ + dir * (7.6 + p.slot * 0.8);
+      } else {
+        tx = p.slot === 0 ? -1.4 : 1.6;
+        tz = ownGoalZ + dir * 2.4;
+      }
+    } else {
+      const shift = 0.1 + f.lineShift * 0.26;
+      tz += (b.z - tz) * shift;
+      tx += (b.x - tx) * 0.24;
+      if (p.role === 'DEF') {
+        const ownGoalZ = -dir * halfL;
+        const ballProg = (b.z - ownGoalZ) * dir;
+        // Man-mark the most dangerous attackers who are in our half.
+        if (ballProg < 40) {
+          const atts = this.teams[1 - t.index].outfield
+            .filter((o) => o.role !== 'DEF' && (o.z - ownGoalZ) * dir < 38)
+            .sort((a, c) => (a.z - ownGoalZ) * dir - (c.z - ownGoalZ) * dir);
+          if (atts.length) {
+            const mark = atts[Math.min(p.slot, atts.length - 1)];
+            tx = mark.x * 0.72 + tx * 0.28;
+            tz = mark.z - dir * 2.0;
+          }
+        }
+        const maxProg = Math.max(7, Math.min(32, ballProg - 2));
+        const myProg = (tz - ownGoalZ) * dir;
+        if (myProg > maxProg) tz = ownGoalZ + dir * maxProg;
+        if (ballProg < 34) tx += (b.x - tx) * 0.2;
+      }
+    }
+
+    tx = clamp(tx, -halfW + 1.3, halfW - 1.3);
+    tz = clamp(tz, -halfL + 1.3, halfL - 1.3);
+    return { x: tx, z: tz, dist: Math.hypot(tx - p.x, tz - p.z), sprint };
+  },
+
+  // -----------------------------------------------------------------------
+  // On-ball play
+  // -----------------------------------------------------------------------
+
+  chooseDribbleDir(p) {
+    const t = p.team;
+    const style = t.style;
+    const dir = t.attackDir;
+    const oppGoalZ = dir * FIELD.halfL;
+    let vx = 0 - p.x;
+    let vz = oppGoalZ - p.z;
+    const dl = Math.hypot(vx, vz) || 1;
+    vx /= dl; vz /= dl;
+
+    // Drift toward the goal centre when wide.
+    vx += (-p.x / FIELD.halfW) * 0.4;
+
+    // Wing play: hold width in build-up.
+    if (style.width > 1.15 && p.z * dir < 10 && p.role !== 'DEF') {
+      vx += (p.slot === 1 ? 1 : -0.45) * dir * 0.55;
+    }
+
+    // Avoid opponents.
+    for (const o of this.teams[1 - t.index].outfield) {
+      const dx = p.x - o.x;
+      const dz = p.z - o.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 5.6 && d > 0.01) {
+        const w = (1 - d / 5.6) * 2.0;
+        vx += (dx / d) * w;
+        vz += (dz / d) * w * 0.55;
+      }
+    }
+
+    // Sideline avoidance.
+    if (p.x > 16) vx -= (p.x - 16) * 0.25;
+    else if (p.x < -16) vx += (-16 - p.x) * 0.25;
+
+    // Direct styles prefer vertical progress.
+    vz += dir * (style.direct - 0.5) * 0.45;
+
+    return norm2(vx, vz);
+  },
+
+  ownerDribble(p, dt) {
+    const b = this.ball;
+    const t = p.team;
+    const style = t.style;
+    p.decisionTimer -= dt;
+    const reaction = p.teamIndex === 1 ? this.diff.aiReaction : 1;
+    const ready = this.time >= p.controlUntil - 0.14;
+    const setP = this.setPiece && this.setPiece.team === t.index && this.setPiece.takerId === p.id ? this.setPiece : null;
+
+    if (p.decisionTimer <= 0 && ready) {
+      const decided = this.aiOwnerDecide(p, setP);
+      p.decisionTimer = (0.15 + this.rng() * 0.2) * reaction * (decided ? 0.85 : 1.1);
+      if (b.owner !== p) return;
+    }
+
+    const dir = this.chooseDribbleDir(p);
+    const oppGoalZ = t.attackDir * FIELD.halfL;
+    const dGoal = Math.hypot(p.x, oppGoalZ - p.z);
+    const nearestOpp = this.nearestOppDist(p);
+    let mul = 0.9 + style.dribble * 0.06;
+    let sprint = false;
+    if (style.direct > 0.8) mul += 0.03;
+    if (nearestOpp > 3.4 && p.stamina > 22 && (t.counterTimer > 0 || dGoal < 30 || nearestOpp > 6.5)) {
+      sprint = true;
+      mul = 1.09 + style.dribble * 0.05;
+    }
+    if (p.kickTimer > 0) mul *= 0.62;
+    let sp = baseSpeed(p) * staminaFactor(p) * mul * (style.sprint ?? 1);
+    if (p.teamIndex === 1) sp *= this.diff.aiSpeed;
+    const k = Math.min(1, dt * 13);
+    p.vx += (dir.x * sp - p.vx) * k;
+    p.vz += (dir.z * sp - p.vz) * k;
+    p.sprinting = sprint;
+    if (dir.len > 0.01) { p.dirX = dir.x; p.dirZ = dir.z; }
+  },
+
+  aiOwnerDecide(p, setP = null) {
+    const t = p.team;
+    const style = t.style;
+    const dir = t.attackDir;
+    const oppGoalZ = dir * FIELD.halfL;
+    const opps = this.teams[1 - t.index].outfield;
+    const dGoal = Math.hypot(p.x, oppGoalZ - p.z);
+    const pressure = this.pressureCount(t.index, p.x, p.z, 2.5);
+
+    // 1. A team-mate (or the career pro) called for the ball.
+    if (this.forcePass && this.time < this.forcePass.until) {
+      const tgt = this.playersById[this.forcePass.targetId];
+      if (tgt && tgt.teamIndex === t.index && tgt !== p) {
+        const d = dist2(p.x, p.z, tgt.x, tgt.z);
+        if (d > 2.4 && d < 40) {
+          this.passTo(p, tgt, { lofted: d > 24 });
+          this.forcePass = null;
+          return true;
+        }
+      }
+    }
+
+    // 2. Corner: deliver into the box.
+    if (setP && setP.type === 'corner') {
+      let target = null;
+      let best = -Infinity;
+      for (const tm of t.outfield) {
+        if (tm === p || tm.id === setP.takerId) continue;
+        const score = tm.z * dir + (tm.role === 'FWD' ? 6 : tm.role === 'MID' ? 2 : 0) - Math.abs(tm.x) * 0.3;
+        if (score > best) { best = score; target = tm; }
+      }
+      if (target) { this.passTo(p, target, { lofted: true, cross: true }); return true; }
+      return false;
+    }
+
+    const setHold = !!setP && (setP.type === 'throwin' || setP.type === 'goalkick');
+
+    // 3. Shoot?
+    let shotProb = 0;
+    if (dGoal < 5.5) shotProb = 0.56;
+    else if (dGoal < 8) shotProb = 0.36;
+    else if (dGoal < 12) shotProb = 0.21;
+    else if (dGoal < 16.5) shotProb = 0.1;
+    else if (dGoal < 21) shotProb = 0.03;
+    shotProb *= (0.7 + style.shotBias * 0.3) * (0.7 + p.attrs.shooting / 200);
+    shotProb /= 1 + pressure * 0.55;
+    if (Math.abs(p.x) > 9.5) shotProb *= 0.6;
+    if (Math.abs(p.x) > 13.5) shotProb *= 0.6;
+    if (p.role === 'DEF') shotProb *= 0.3;
+    if (!setHold && this.rng() < shotProb) {
+      this.shoot(p, 0.62, 0, true);
+      return true;
+    }
+
+    // 4. Cross from wide areas.
+    const wide = Math.abs(p.x) > 10.5 && p.z * dir > 10;
+    if (wide && !setHold && style.cross > 0.2 && (style.cross > 0.55 || p.role === 'FWD')) {
+      let boxT = null;
+      let best = -Infinity;
+      for (const tm of t.outfield) {
+        if (tm === p) continue;
+        const prog = tm.z * dir;
+        if (prog < 8) continue;
+        const sc = prog + (tm.role === 'FWD' ? 6 : tm.role === 'MID' ? 2.5 : 0);
+        if (sc > best) { best = sc; boxT = tm; }
+      }
+      if (boxT && best > 15 && this.rng() < 0.35 + style.cross * 0.45) {
+        this.passTo(p, boxT, { lofted: true, cross: true });
+        return true;
+      }
+    }
+
+    // 5. Evaluate passes.
+    const wantLen = 9 + style.passLength * 13;
+    const minLen = 3.8 + style.passLength * 1.6;
+    const maxLen = 14 + style.passLength * 24;
+    let best = null;
+    let bestScore = -Infinity;
+    let bestLofted = false;
+    for (const tm of t.players) {
+      if (tm === p || tm.isGK) continue;
+      const dx0 = tm.x - p.x;
+      const dz0 = tm.z - p.z;
+      const d = Math.hypot(dx0, dz0);
+      if (d < minLen || d > maxLen) continue;
+      const lead = clamp(d / 22, 0.1, 0.65);
+      const tx = clamp(tm.x + tm.vx * lead, -FIELD.halfW + 0.8, FIELD.halfW - 0.8);
+      const tz = clamp(tm.z + tm.vz * lead, -FIELD.halfL + 0.8, FIELD.halfL - 0.8);
+      const lane = laneStats(p.x, p.z, tx, tz, opps);
+      const forward = (dz0 * dir) / d;
+      const open = Math.min(lane.open, 9);
+      const riskWeight = 1.9 + style.passRisk * 1.3;
+      const forwardWeight = 0.7 + style.direct * 0.8;
+      let score = -lane.risk * riskWeight + open * 0.32 + forward * forwardWeight
+        - Math.abs(d - wantLen) * 0.032 + (tm.role === 'FWD' ? 0.15 : 0)
+        + (tm.isPro && tm.teamIndex === 0 && this.userControl !== 'ai' ? 0.32 : 0);
+      if (forward > 0.3 && open > 3.5) score += 0.35;
+      if (forward < -0.15) score -= 0.55 + pressure * 0.2;
+      if (d < 12 && lane.risk < 0.15) score += 0.35;
+      if (style.passProb > 0.7 && lane.risk < 0.3 && d < 18) score += 0.3;
+      if (style.direct > 0.7 && forward > 0.25 && d > 15) score += 0.45;
+      if (open < 2.3) score -= 0.85;
+      else if (open < 3.2) score -= 0.3;
+      score -= this.pressureCount(t.index, tm.x, tm.z, 2.1) * 0.34;
+      if (score > bestScore) {
+        bestScore = score;
+        best = tm;
+        bestLofted = d > 21 || (tm.role === 'FWD' && d > 14 && lane.risk > 0.4);
+      }
+    }
+
+    const inOwnThird = p.z * dir < -FIELD.halfL * 0.34;
+    const dribbleValue = 0.42 + (pressure === 0 ? 0.42 : 0) - pressure * 0.42
+      + (dGoal < 19 ? 0.32 : 0) + (style.dribble - 1) * 0.5 - (inOwnThird ? 0.15 : 0);
+
+    let shouldPass = false;
+    if (best) {
+      if (setHold) shouldPass = bestScore > 0.1;
+      else if (pressure >= 1) shouldPass = bestScore > 0.15 || (bestScore > -0.1 && this.rng() < 0.45);
+      else shouldPass = bestScore > 0.5 && bestScore > dribbleValue - 0.55;
+      if (shouldPass && !setHold && pressure === 0 && bestScore < 0.9) {
+        // Free to carry: sometimes keep driving instead of forcing the pass.
+        shouldPass = this.rng() < 0.5 + (style.passProb - 0.6) * 0.9;
+      }
+    }
+    if (shouldPass && best) {
+      this.passTo(p, best, { lofted: bestLofted });
+      return true;
+    }
+
+    // 6. Clear the lines when trapped deep with no safe pass.
+    if (inOwnThird && pressure >= 1 && (p.role === 'DEF' || style.direct > 0.7) && (!best || bestScore < 0.2)) {
+      this.clearBall(p);
+      return true;
+    }
+    if (p.role === 'DEF' && pressure >= 2 && (!best || bestScore < 0.25)) {
+      this.clearBall(p);
+      return true;
+    }
+    return false;
+  },
+
+  // -----------------------------------------------------------------------
+  // Goalkeeper
+  // -----------------------------------------------------------------------
+
+  chooseGkPassTarget(gk) {
+    const t = gk.team;
+    const style = t.style;
+    const opps = this.teams[1 - t.index].outfield;
+    let best = null;
+    let bestScore = -Infinity;
+    for (const tm of t.outfield) {
+      const d = Math.hypot(tm.x - gk.x, tm.z - gk.z);
+      if (d < 4 || d > 38) continue;
+      const lane = laneStats(gk.x, gk.z, tm.x, tm.z, opps);
+      const forward = ((tm.z - gk.z) * t.attackDir) / d;
+      const open = Math.min(lane.open, 9);
+      let score = open * 0.35 - lane.risk * 1.8
+        + forward * (style.direct > 0.7 ? 1.6 : 0.7)
+        - Math.abs(d - (10 + style.passLength * 12)) * 0.03;
+      if (lane.risk > 0.7) score -= 1.2;
+      if (score > bestScore) { bestScore = score; best = tm; }
+    }
+    return bestScore > -0.6 ? best : null;
+  },
+
+  gkControl(gk, dt) {
+    const b = this.ball;
+    const t = gk.team;
+    const dir = t.attackDir;
+    const ownGoalZ = -dir * FIELD.halfL;
+
+    if (b.owner === gk) {
+      // Carry the ball toward a passing angle, then distribute.
+      const tx = clamp(b.x * 0.25, -3, 3);
+      const tz = ownGoalZ + dir * 2.5;
+      this.steer(gk, tx, tz, 0.5, false, 0.45, dt);
+      if (gk.holdTimer > 0) gk.holdTimer = Math.max(0, gk.holdTimer - dt);
+      if (this.time >= gk.controlUntil && gk.holdTimer <= 0) {
+        if (this.forcePass && this.time < this.forcePass.until) {
+          const tgt = this.playersById[this.forcePass.targetId];
+          if (tgt && tgt.teamIndex === t.index) {
+            const d = dist2(gk.x, gk.z, tgt.x, tgt.z);
+            this.passTo(gk, tgt, { lofted: d > 20 });
+            this.forcePass = null;
+            return;
+          }
+        }
+        const target = this.chooseGkPassTarget(gk);
+        if (target) {
+          const d = dist2(gk.x, gk.z, target.x, target.z);
+          this.passTo(gk, target, { lofted: d > 18 || t.style.passLength > 1 });
+        } else {
+          this.clearBall(gk);
+        }
+      }
+      return;
+    }
+
+    // Positioning: hold the line between the ball and the goal.
+    const ballProg = (b.z - ownGoalZ) * dir;
+    let targetX = clamp(b.x * (ballProg < 36 ? 0.38 : 0.12) + b.vx * 0.08, -(FIELD.goalHalfW + 1.8), FIELD.goalHalfW + 1.8);
+    let targetZ = ownGoalZ + dir * clamp(3.4 - ballProg * 0.03, 1.1, 3.4);
+    let urgent = false;
+    let mul = 1.1;
+
+    // Shot incoming: move to the predicted crossing point.
+    if (b.isShot && b.shotTeam !== gk.teamIndex && Math.abs(b.vz) > 1) {
+      const tof = (ownGoalZ - b.z) / b.vz;
+      if (tof > 0 && tof < 1.1) {
+        const crossX = b.x + b.vx * tof;
+        targetX = clamp(crossX, -(FIELD.goalHalfW + 1.0), FIELD.goalHalfW + 1.0);
+        targetZ = ownGoalZ + dir * 1.15;
+        urgent = true;
+        mul = 1.6;
+      }
+    }
+
+    // Loose ball in the box: come and claim it (not a shot flying wide).
+    if (!b.owner && !b.inPass && !b.isShot && ballProg < 11 && Math.abs(b.x) < FIELD.boxHalfW) {
+      let nearest = null;
+      let nd = Infinity;
+      for (const p of this.players) {
+        if (p === gk || p.isGK) continue;
+        const d = Math.hypot(p.x - b.x, p.z - b.z);
+        if (d < nd) { nd = d; nearest = p; }
+      }
+      const gd = Math.hypot(gk.x - b.x, gk.z - b.z);
+      if (!nearest || gd < nd + 1.2) {
+        this.steer(gk, b.x, b.z, 1.25, true, 0.05, dt);
+        return;
+      }
+    }
+
+    this.steer(gk, targetX, targetZ, mul, urgent, 0.2, dt);
+    gk.sprinting = urgent;
+  },
+};

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>POLYFC — 7-a-side low-poly football</title>
+  <meta name="description" content="POLYFC is a low-poly 3D 7-a-side football game with Manager Mode, Player Career Mode and Freeplay. Manager ratings, six playstyles, four rivalries and player backstories.">
+  <meta name="theme-color" content="#07110E">
+  <link rel="stylesheet" href="styles/main.css">
+  <link rel="preload" href="fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
+</head>
+<body>
+  <canvas id="stage-canvas" aria-hidden="true"></canvas>
+  <div id="stage-vignette" aria-hidden="true"></div>
+  <div id="ui-root"></div>
+  <div id="hud-root" class="hud hidden"></div>
+  <div id="modal-root"></div>
+  <div id="toast-root" aria-live="polite"></div>
+  <noscript>POLYFC needs JavaScript to run.</noscript>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
