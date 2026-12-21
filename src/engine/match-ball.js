@@ -149,7 +149,7 @@ export default {
     defTeam.stats.saves++;
     this.recalcRating(gk);
 
-    const canCatch = this.rng() < clamp(0.68 - (speed - 20) * 0.015, 0.4, 0.8);
+    const canCatch = this.rng() < clamp((0.68 - (speed - 20) * 0.015) * (this.preset?.keeperCatch ?? 1), 0.32, 0.88);
     if (canCatch) {
       this.giveBall(gk, 'save');
       gk.holdTimer = 0.9;
@@ -443,6 +443,12 @@ export default {
     const wasPass = b.inPass;
     const passTeam = b.passTeam;
     const targetId = b.passTargetId;
+    // A through ball is chased into space: the intended receiver cannot claim
+    // it while it is still flying past them toward the target point.
+    const through = wasPass && b.passKind === 'through' && b.passTargetX != null;
+    const throughSettled = !through
+      || Math.hypot(b.x - b.passTargetX, b.z - b.passTargetZ) <= 2.5
+      || Math.hypot(b.vx, b.vz) < 11;
 
     const canUse = (p) => {
       if (p.stunTimer > 0 || p.kickTimer > 0 || p.lungeTimer > 0) return false;
@@ -452,7 +458,7 @@ export default {
     };
 
     // Intended receiver gets first claim.
-    if (wasPass && targetId) {
+    if (wasPass && targetId && throughSettled) {
       const tgt = this.playersById[targetId];
       if (tgt && b.passTeam === tgt.teamIndex && canUse(tgt)) {
         const reach = 1.3 + (tgt.attrs.dribbling - 60) * 0.004 + (b.passKind === 'cross' ? 0.25 : 0);
@@ -468,6 +474,7 @@ export default {
     let candIntercept = false;
     for (const p of this.players) {
       if (!canUse(p)) continue;
+      if (through && !throughSettled && p.id === targetId) continue;
       let radius = 0.86;
       let intercept = false;
       if (p.isGK) {
@@ -478,7 +485,7 @@ export default {
       } else if (wasPass && p.teamIndex !== passTeam) {
         // Interceptions need a close read of the lane: a tight radius, no "magnet".
         radius = 0.42 + (p.attrs.defending - 60) * 0.004 + ((p.team.style.intercept ?? 1) - 1) * 0.85;
-        radius = Math.max(0.3, radius);
+        radius = Math.max(0.26, radius * (this.preset?.aiIntercept ?? 1));
         if (b.y - FIELD.ballR > 0.85) continue;
         intercept = true;
       }

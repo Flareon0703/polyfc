@@ -14,6 +14,7 @@ export function defaultSave() {
       styleId: null,
       difficultyId: 'pro',
       minutes: 4,
+      preset: 'competitive',
     },
     lastMode: null,
   };
@@ -37,6 +38,7 @@ export function loadSave() {
     if (out.freeplay.styleId && typeof out.freeplay.styleId !== 'string') out.freeplay.styleId = null;
     if (![2, 3, 4, 6].includes(Number(out.freeplay.minutes))) out.freeplay.minutes = base.freeplay.minutes;
     if (!['casual', 'pro', 'legend'].includes(out.freeplay.difficultyId)) out.freeplay.difficultyId = base.freeplay.difficultyId;
+    if (!['authentic', 'competitive'].includes(out.freeplay.preset)) out.freeplay.preset = base.freeplay.preset;
     if (out.manager && (!Array.isArray(out.manager.fixtures) || !out.manager.ratings || typeof out.manager.ratings.board !== 'number')) out.manager = null;
     if (out.career && (!Array.isArray(out.career.fixtures) || !out.career.pro?.attrs || !out.career.ratings)) out.career = null;
     return out;

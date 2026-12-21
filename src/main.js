@@ -7,6 +7,7 @@ import { MatchEngine } from './engine/match.js';
 import { CLUBS, CLUB_IDS, getRivalryBetween } from './data/clubs.js';
 import { PLAYSTYLES, getStyleEngine, styleName } from './data/playstyles.js';
 import { DIFFICULTIES, ORIGINS, POSITIONS } from './data/origins.js';
+import { GAMEPLAY_PRESETS, getPreset } from './data/gameplay.js';
 import { buildClubLineup } from './engine/lineup.js';
 import {
   createManagerState, getManagerArchetype, getManagerMatchSetup, simulateManagerMatch, finalizeManagerRound,
@@ -46,7 +47,7 @@ const app = {
     freeplayResult: null,
   },
   match: null,
-  input: { passEdge: false, switchEdge: false, shootHeld: false, shootDownEdge: false, shootUpEdge: false },
+  input: { passEdge: false, switchEdge: false, throughEdge: false, shootHeld: false, shootDownEdge: false, shootUpEdge: false },
   keys: new Set(),
   touch: { active: false, id: null, mx: 0, mz: 0 },
   hudRefs: null,
@@ -77,10 +78,15 @@ function resetInput() {
   app.keys.clear();
   app.input.passEdge = false;
   app.input.switchEdge = false;
+  app.input.throughEdge = false;
   app.input.shootHeld = false;
   app.input.shootDownEdge = false;
   app.input.shootUpEdge = false;
   if (app.touch) { app.touch.active = false; app.touch.mx = 0; app.touch.mz = 0; }
+  // Also release any visual state left by touch controls (stick offset, held buttons).
+  const knob = document.getElementById('touch-knob');
+  if (knob) knob.style.transform = 'translate(0px, 0px)';
+  document.querySelectorAll('.tbtn.down').forEach((btn) => btn.classList.remove('down'));
 }
 
 function baseTeam(clubId, styleId, players) {
@@ -225,6 +231,7 @@ function launchMatch(cfg) {
     minutes: cfg.minutes,
     difficultyId: cfg.difficultyId,
     difficulty: DIFFICULTIES[cfg.difficultyId] ?? DIFFICULTIES.pro,
+    preset: cfg.preset ?? 'authentic',
     userControl: cfg.userControl,
     userIsHome: cfg.userIsHome,
     rivalryName: cfg.rivalryName ?? null,
@@ -237,6 +244,7 @@ function launchMatch(cfg) {
     engine,
     minutes: cfg.minutes,
     difficultyId: cfg.difficultyId,
+    preset: getPreset(cfg.preset),
     userControl: cfg.userControl,
     isHome: cfg.userIsHome,
     userClub: { id: ut.clubId, name: ut.name, code: ut.code, shortName: ut.shortName },
@@ -276,13 +284,14 @@ function startFreeplay() {
   const fp = freeplayState(app);
   app.save.freeplay = {
     clubId: fp.clubId, oppId: fp.oppId, styleId: fp.useDna ? null : fp.styleId,
-    difficultyId: fp.difficultyId, minutes: fp.minutes,
+    difficultyId: fp.difficultyId, minutes: fp.minutes, preset: fp.preset,
   };
   persist();
   const club = CLUBS[fp.clubId];
   const opp = CLUBS[fp.oppId];
   const diff = DIFFICULTIES[fp.difficultyId] ?? DIFFICULTIES.pro;
   const riv = getRivalryBetween(fp.clubId, fp.oppId);
+  const preset = getPreset(fp.preset);
   app.save.lastMode = 'freeplay';
   persist();
   launchMatch({
@@ -291,11 +300,12 @@ function startFreeplay() {
     oppTeam: baseTeam(fp.oppId, opp.playstyle, buildClubLineup(fp.oppId, { styleId: opp.playstyle })),
     minutes: fp.minutes,
     difficultyId: fp.difficultyId,
+    preset: preset.id,
     userControl: 'team',
     userIsHome: true,
     rivalryName: riv?.name ?? null,
     seed: (Math.floor(Math.random() * 80000) + 137) >>> 0,
-    label: `Freeplay · ${club.shortName} vs ${opp.shortName} · ${diff.name}`,
+    label: `Freeplay · ${club.shortName} vs ${opp.shortName} · ${diff.name} · ${preset.name}`,
     meta: { freeplay: true },
   });
 }
@@ -312,11 +322,12 @@ function startManagerLive() {
     oppTeam: baseTeam(info.oppId, info.opp.playstyle, setup.oppLineup),
     minutes: app.save.settings.matchMinutes ?? 4,
     difficultyId: 'pro',
+    preset: 'authentic',
     userControl: 'team',
     userIsHome: info.isHome,
     rivalryName: info.rivalry?.name ?? null,
     seed: ((st.seed * 31 + st.season * 97 + st.round * 13 + 7) >>> 0),
-    label: `Manager · Matchday ${st.round} · ${info.label}`,
+    label: `Manager · Matchday ${st.round} · ${info.label} · Authentic`,
     meta: { fixtureId: info.fixture.id },
   });
 }
@@ -333,11 +344,12 @@ function startCareerLive() {
     oppTeam: baseTeam(info.oppId, info.opp.playstyle, setup.oppLineup),
     minutes: app.save.settings.matchMinutes ?? 4,
     difficultyId: 'pro',
+    preset: 'authentic',
     userControl: 'pro',
     userIsHome: info.isHome,
     rivalryName: info.rivalry?.name ?? null,
     seed: ((st.seed * 17 + st.season * 131 + st.round * 29 + st.pro.clubId.length * 5) >>> 0),
-    label: `Player Career · Matchday ${st.round} · ${info.label}`,
+    label: `Player Career · Matchday ${st.round} · ${info.label} · Authentic`,
     meta: { fixtureId: info.fixture.id },
     proPosLabel: st.pro.posLabel ?? POSITIONS[st.pro.position]?.label ?? st.pro.role,
   });
@@ -498,7 +510,7 @@ function processEvents(evs) {
       case 'kickoff': {
         if (ev.opening) {
           const venue = CLUBS[m.isHome ? m.userClub.id : m.oppClub.id].stadium;
-          showBanner(app, 'KICK-OFF', 'kick', 1100);
+          showBanner(app, 'KICK-OFF', 'kick', 1300, `${userS} vs ${oppS} · ${venue} · ${m.preset?.name ?? 'Authentic'}`);
           addCommentary(app, `${userS} vs ${oppS} — we are under way at ${venue}.`, 'info');
           m.lastCmAt = now;
           app.sfx.whistle(false);
@@ -512,12 +524,12 @@ function processEvents(evs) {
         const score = `${eng.teams[0].score}-${eng.teams[1].score}`;
         const isPro = ev.scorerId === 'pro';
         if (isUser) {
-          showBanner(app, isPro ? 'GOAL! YOUR GOAL!' : 'GOAL!', 'goal', 1900);
+          showBanner(app, isPro ? 'GOAL! YOUR GOAL!' : 'GOAL!', 'goal', 2100, `${ev.scorerName} ${ev.minute}'${ev.assistName ? ` · assist ${ev.assistName}` : ''} · ${userS} ${score} ${oppS}`);
           addCommentary(app, `${ev.minute}' GOAL! ${ev.scorerName}${ev.ownGoal ? ' (own goal)' : ''}${ev.assistName ? ` — assist ${ev.assistName}` : ''}. ${userS} ${score} ${oppS}.`, 'goal');
           app.sfx.goal();
           app.view.pulse(0.95);
         } else {
-          showBanner(app, 'CONCEDED', 'concede', 1500);
+          showBanner(app, 'CONCEDED', 'concede', 1700, `${ev.scorerName} ${ev.minute}' · ${userS} ${score} ${oppS}`);
           addCommentary(app, `${ev.minute}' Goal for ${oppS}: ${ev.scorerName}${ev.assistName ? ` (assist ${ev.assistName})` : ''}. ${userS} ${score} ${oppS}.`, 'concede');
           app.sfx.crowd('groan');
           app.view.pulse(0.45);
@@ -528,7 +540,7 @@ function processEvents(evs) {
       case 'shot': {
         if (ev.user) {
           const p = eng.playersById[ev.playerId];
-          say(`Shot from ${p?.name ?? 'you'}!`, 'chance', 700);
+          say(ev.timed ? `Timed finish by ${p?.name ?? 'you'}!` : `Shot from ${p?.name ?? 'you'}!`, 'chance', 700);
           snd('kick', 0.2);
         }
         break;
@@ -553,7 +565,7 @@ function processEvents(evs) {
         break;
       }
       case 'corner': {
-        say(ev.team === 0 ? `Corner to ${userS}.` : `Corner to ${oppS}.`, 'info', 1500);
+        say(ev.team === 0 ? `Corner to ${userS}. Aim with the stick and press PASS to cross.` : `Corner to ${oppS}.`, 'info', 1500);
         break;
       }
       case 'steal': {
@@ -576,7 +588,10 @@ function processEvents(evs) {
         break;
       }
       case 'pass': {
-        if (ev.user) snd('pass', 0.08);
+        if (ev.user) {
+          snd('pass', 0.08);
+          if (ev.through) say('Through ball!', 'info', 1400);
+        }
         break;
       }
       case 'call': {
@@ -599,8 +614,10 @@ function buildInput() {
   const inp = app.input;
   let mx = 0;
   let mz = 0;
-  if (k.has('KeyA') || k.has('ArrowLeft')) mx -= 1;
-  if (k.has('KeyD') || k.has('ArrowRight')) mx += 1;
+  // The camera sits behind the user's goal and faces +z, so screen-right is
+  // world -x. Map A / left to +x and D / right to -x to match what you see.
+  if (k.has('KeyA') || k.has('ArrowLeft')) mx += 1;
+  if (k.has('KeyD') || k.has('ArrowRight')) mx -= 1;
   if (k.has('KeyW') || k.has('ArrowUp')) mz += 1;
   if (k.has('KeyS') || k.has('ArrowDown')) mz -= 1;
   let sprint = k.has('ShiftLeft') || k.has('ShiftRight');
@@ -614,6 +631,7 @@ function buildInput() {
   return {
     mx, mz, sprint,
     pass: inp.passEdge,
+    through: inp.throughEdge,
     switchPlayer: inp.switchEdge,
     shootHeld: inp.shootHeld,
     shootDown: inp.shootDownEdge,
@@ -625,6 +643,7 @@ function clearEdges() {
   const inp = app.input;
   inp.passEdge = false;
   inp.switchEdge = false;
+  inp.throughEdge = false;
   inp.shootDownEdge = false;
   inp.shootUpEdge = false;
 }
@@ -971,6 +990,11 @@ function handleAction(action, el, e) {
       if ([2, 3, 4, 6].includes(v)) { save.freeplay.minutes = v; persist(); app.sfx.click(); render(); }
       break;
     }
+    case 'fp-preset': {
+      const id = el.dataset.value;
+      if (GAMEPLAY_PRESETS[id]) { save.freeplay.preset = id; persist(); app.sfx.click(); render(); }
+      break;
+    }
     case 'start-freeplay':
       app.sfx.confirm(); startFreeplay();
       break;
@@ -1057,7 +1081,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (app.ui.screen !== 'match' || typing) return;
   if (e.repeat) {
-    if (['Space', 'KeyF', 'KeyQ', 'KeyP', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+    if (['Space', 'KeyF', 'KeyQ', 'KeyV', 'KeyP', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     return;
   }
   switch (e.code) {
@@ -1073,7 +1097,12 @@ document.addEventListener('keydown', (e) => {
       e.preventDefault();
       break;
     case 'Space':
-      app.input.passEdge = true;
+      if (e.shiftKey) app.input.throughEdge = true;
+      else app.input.passEdge = true;
+      e.preventDefault();
+      break;
+    case 'KeyV':
+      app.input.throughEdge = true;
       e.preventDefault();
       break;
     case 'KeyQ':

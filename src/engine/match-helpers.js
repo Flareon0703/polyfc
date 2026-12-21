@@ -94,6 +94,7 @@ export function normalizeInput(raw = {}) {
     shootDown: !!raw.shootDown,
     shootUp: !!raw.shootUp,
     switchPlayer: !!raw.switchPlayer,
+    through: !!raw.through,
   };
 }
 

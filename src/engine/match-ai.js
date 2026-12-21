@@ -108,14 +108,28 @@ export default {
 
     // Run onto an incoming pass aimed at this player.
     if (b.inPass && b.passTeam === t.index && b.passTargetId === p.id) {
-      const dist = Math.hypot(b.x - p.x, b.z - p.z);
-      const ballSpeed = Math.max(11, Math.hypot(b.vx, b.vz) || 14);
-      const lead = clamp(dist / ballSpeed, 0.04, 0.75);
+      let tx;
+      let tz;
+      let sprint;
+      const through = b.passKind === 'through' && b.passTargetX != null;
+      const ballSpeed = Math.hypot(b.vx, b.vz);
+      if (through && Math.hypot(b.x - b.passTargetX, b.z - b.passTargetZ) > 2.5 && ballSpeed >= 11) {
+        // Through ball still travelling: sprint into the space ahead.
+        tx = b.passTargetX;
+        tz = b.passTargetZ;
+        sprint = Math.hypot(tx - p.x, tz - p.z) > 1.5;
+      } else {
+        const dist = Math.hypot(b.x - p.x, b.z - p.z);
+        const lead = clamp(dist / Math.max(11, ballSpeed || 14), 0.04, through ? 0.12 : 0.75);
+        tx = b.x + b.vx * lead;
+        tz = b.z + b.vz * lead;
+        sprint = dist > (through ? 2.5 : 7);
+      }
       this.steer(
         p,
-        clamp(b.x + b.vx * lead, -FIELD.halfW + 0.5, FIELD.halfW - 0.5),
-        clamp(b.z + b.vz * lead, -FIELD.halfL + 0.7, FIELD.halfL - 0.7),
-        1.05, dist > 7, 0.08, dt,
+        clamp(tx, -FIELD.halfW + 0.5, FIELD.halfW - 0.5),
+        clamp(tz, -FIELD.halfL + 0.7, FIELD.halfL - 0.7),
+        1.05, sprint, 0.08, dt,
       );
       return;
     }
@@ -160,7 +174,7 @@ export default {
       let tz = b.z + b.vz * 0.2;
       if (o) { tx = o.x + o.vx * 0.14; tz = o.z + o.vz * 0.14; }
       const d = Math.hypot(tx - p.x, tz - p.z);
-      const pressMul = 0.97 + ((t.style.press ?? 1) - 1) * 0.06;
+      const pressMul = (0.97 + ((t.style.press ?? 1) - 1) * 0.06) * (this.preset?.aiPress ?? 1);
       this.steer(
         p,
         clamp(tx, -FIELD.halfW + 0.6, FIELD.halfW - 0.6),
@@ -282,6 +296,18 @@ export default {
         const myProg = (tz - ownGoalZ) * dir;
         if (myProg > maxProg) tz = ownGoalZ + dir * maxProg;
         if (ballProg < 34) tx += (b.x - tx) * 0.2;
+      }
+    }
+
+    // Curved runs: forwards and midfielders bend their off-ball runs across the
+    // line instead of holding one straight lane. In the final third the far
+    // midfielder also underlaps into the half-space.
+    if (inPoss) {
+      const curveWave = Math.sin(this.time * 1.05 + (p.slot === 1 ? 1.9 : 0.3) + (p.role === 'MID' ? 1.1 : 0));
+      const curveAmp = p.role === 'FWD' ? 2.3 : p.role === 'MID' ? 1.5 : 0.45;
+      tx += curveWave * curveAmp * (p.slot === 1 ? 0.85 : -0.85) * clamp(style.width, 0.9, 1.3);
+      if (p.role === 'MID' && b.z * dir > 10) {
+        tx += (p.slot === 0 ? 1 : -1) * 2.2 * Math.max(0, Math.sin(this.time * 0.72 + p.slot * 2.1));
       }
     }
 

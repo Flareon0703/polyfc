@@ -4,6 +4,7 @@
 import {
   FIELD, clamp, dist2, baseSpeed, staminaFactor, laneStats, norm2,
 } from './match-helpers.js';
+import { TIMED_ZONE } from '../data/gameplay.js';
 
 export default {
   // -----------------------------------------------------------------------
@@ -13,7 +14,7 @@ export default {
   handleUserActions(input, dt) {
     const p = this.activePlayer();
     if (!p) return;
-    if (p.stunTimer > 0) { this.userCharge = 0; return; }
+    if (p.stunTimer > 0) { this.userCharge = 0; this.userShootArmed = false; return; }
 
     if (input.switchPlayer && this.userControl === 'team') this.manualSwitch();
 
@@ -21,11 +22,22 @@ export default {
     const possTeam = this.getPossTeam();
 
     if (hasBall) {
+      // Only a shoot press that started while this player had the ball can
+      // release a shot; holding F off the ball and releasing on possession does nothing.
+      if (input.shootDown) this.userShootArmed = true;
       if (input.shootHeld) this.userCharge = Math.min(1, this.userCharge + dt / 0.8);
-      if (input.shootUp && this.userCharge > 0.01) {
-        const charge = Math.max(0.22, this.userCharge);
-        this.userCharge = 0;
-        this.shoot(p, charge, input.mx, false);
+      if (input.shootUp) {
+        const armed = this.userShootArmed || this.userCharge > 0.01;
+        this.userShootArmed = false;
+        if (armed) {
+          // Timed finishing: release inside the green window for a cleaner strike.
+          const timed = this.userCharge >= TIMED_ZONE.min && this.userCharge <= TIMED_ZONE.max;
+          const charge = Math.max(0.22, this.userCharge);
+          this.userCharge = 0;
+          this.shoot(p, charge, input.mx, false, { timed });
+        }
+      } else if (input.through) {
+        this.userThroughPass(p, input);
       } else if (input.pass) {
         this.userPass(p, input);
       }
@@ -33,12 +45,13 @@ export default {
     }
 
     this.userCharge = 0;
+    this.userShootArmed = false;
     const defending = possTeam !== 0;
 
     if (input.shootDown && defending) {
       this.startSlideTackle(p, input);
     }
-    if (input.pass) {
+    if (input.pass || (input.through && this.userControl === 'pro')) {
       if (this.userControl === 'pro' && this.ball.owner && this.ball.owner.teamIndex === 0 && this.ball.owner !== p) {
         this.callForPass(p);
       } else if (defending) {
@@ -114,6 +127,49 @@ export default {
     this.passTo(p, target, { lofted, user: true });
   },
 
+  userThroughPass(p, input) {
+    const target = this.pickThroughTarget(p, input);
+    if (!target) {
+      // No forward option: fall back to a normal pass so the button always does something.
+      this.userPass(p, input);
+      return;
+    }
+    const d = dist2(p.x, p.z, target.x, target.z);
+    this.passTo(p, target, { through: true, lofted: false, user: true, loftHint: d > 26 });
+  },
+
+  pickThroughTarget(p, input) {
+    const opps = this.teams[1 - p.teamIndex].outfield;
+    let ux = input.mx;
+    let uz = input.mz;
+    if (Math.hypot(ux, uz) < 0.15) { ux = p.dirX; uz = p.dirZ; }
+    const desired = norm2(ux, uz);
+    let best = null;
+    let bestScore = -Infinity;
+    for (const tm of p.team.players) {
+      if (tm === p || tm.isGK) continue;
+      const dx = tm.x - p.x;
+      const dz = tm.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 3.6 || d > 38) continue;
+      const run = tm.role === 'FWD' ? 8.2 : 5.8;
+      const tx = clamp(tm.x * 0.82 + p.x * 0.18, -FIELD.halfW + 1.2, FIELD.halfW - 1.2);
+      const tz = clamp(tm.z + p.attackDir * run, -FIELD.halfL + 1.4, FIELD.halfL - 1.4);
+      const lane = laneStats(p.x, p.z, tx, tz, opps);
+      const dot = (dx * desired.x + dz * desired.z) / d;
+      const forward = (dz * p.attackDir) / d;
+      const open = Math.min(lane.open, 9);
+      let score = dot * 3.0 + forward * 2.2 - lane.risk * 1.35 + open * 0.18 - d * 0.02;
+      if (tm.role === 'FWD') score += 0.55;
+      if (tm.role === 'MID') score += 0.15;
+      if (forward < 0.05) score -= 1.4;
+      if (d > 30) score -= 0.8;
+      if (lane.open < 2.4) score -= 0.7;
+      if (score > bestScore) { bestScore = score; best = tm; }
+    }
+    return bestScore > -0.6 ? best : null;
+  },
+
   pickUserPassTarget(p, input) {
     const b = this.ball;
     const opps = this.teams[1 - p.teamIndex].outfield;
@@ -151,6 +207,7 @@ export default {
     const b = this.ball;
     const lofted = !!opts.lofted;
     const cross = !!opts.cross;
+    const through = !!opts.through;
     const user = !!opts.user;
 
     let dx = to.x - from.x;
@@ -160,6 +217,12 @@ export default {
     let tx = to.x + to.vx * lead;
     let tz = to.z + to.vz * lead;
     if (cross) tz += from.attackDir * 0.8;
+    // Through balls are played into the space ahead of the runner, never at their feet.
+    if (through) {
+      const run = clamp(5.8 + dist * 0.14, 6.2, 10.5);
+      tx = clamp(to.x + to.vx * lead * 1.2 + (0 - to.x) * 0.07, -FIELD.halfW + 0.8, FIELD.halfW - 0.8);
+      tz = clamp(to.z + to.vz * lead + from.attackDir * run, -FIELD.halfL + 1, FIELD.halfL - 1);
+    }
     tx = clamp(tx, -FIELD.halfW + 0.5, FIELD.halfW - 0.5);
     tz = clamp(tz, -FIELD.halfL + 0.7, FIELD.halfL - 0.7);
     dx = tx - from.x;
@@ -173,9 +236,9 @@ export default {
     const tidy = clamp((from.attrs.passing / 100) * (0.8 + 0.2 * staminaFactor(from)), 0.25, 1);
     let errMag;
     if (user) {
-      errMag = 0.036 * (1.3 - tidy) * (1 + pressure * 0.32) * (lofted ? 1.28 : 1) / this.diff.userAssist;
+      errMag = 0.036 * (1.3 - tidy) * (1 + pressure * 0.32) * (lofted ? 1.28 : 1) * (through ? 1.16 : 1) / this.diff.userAssist;
     } else {
-      errMag = 0.072 * (1.3 - tidy) * (1 + pressure * 0.4) * (lofted ? 1.55 : 1) * (0.8 + (from.team.style.passRisk ?? 0.7) * 0.35);
+      errMag = 0.072 * (1.3 - tidy) * (1 + pressure * 0.4) * (lofted ? 1.55 : 1) * (through ? 1.22 : 1) * (0.8 + (from.team.style.passRisk ?? 0.7) * 0.35);
       if (from.teamIndex === 1) errMag /= this.diff.aiAccuracy;
     }
     const err = (this.rng() * 2 - 1) * Math.max(0.004, errMag);
@@ -188,14 +251,18 @@ export default {
     let speed;
     let vy;
     const aiSpeedMod = from.teamIndex === 1 ? Math.sqrt(this.diff.aiAccuracy) : 1;
+    const presetPass = this.preset?.passSpeed ?? 1;
     if (cross) {
-      speed = clamp(13 + dist * 0.55, 14.5, 22) * aiSpeedMod;
+      speed = clamp(13 + dist * 0.55, 14.5, 22) * aiSpeedMod * presetPass;
       vy = clamp(4.2 + dist * 0.075, 4.6, 6.6);
+    } else if (through) {
+      speed = clamp(12.5 + dist * 0.95, 15.5, 29) * aiSpeedMod * presetPass;
+      vy = opts.loftHint ? 1.9 : 0;
     } else if (lofted) {
-      speed = clamp(10 + dist * 0.72, 13, 25) * aiSpeedMod;
+      speed = clamp(10 + dist * 0.72, 13, 25) * aiSpeedMod * presetPass;
       vy = clamp(3.0 + dist * 0.075, 3.2, 6.3);
     } else {
-      speed = clamp(10 + dist * 0.95, 12.5, 27) * aiSpeedMod;
+      speed = clamp(10 + dist * 0.95, 12.5, 27) * aiSpeedMod * presetPass;
       vy = 0;
     }
 
@@ -212,7 +279,9 @@ export default {
     b.passTeam = from.teamIndex;
     b.passTargetId = to.id;
     b.passFromId = from.id;
-    b.passKind = cross ? 'cross' : lofted ? 'loft' : 'ground';
+    b.passKind = cross ? 'cross' : through ? 'through' : lofted ? 'loft' : 'ground';
+    b.passTargetX = tx;
+    b.passTargetZ = tz;
     b.isShot = false;
     b.shotBy = null;
     b.shotTeam = null;
@@ -229,7 +298,7 @@ export default {
     this.teamInPossession = from.teamIndex;
     this.forcePass = null;
     this.userCharge = 0;
-    this.emit({ type: 'pass', playerId: from.id, team: from.teamIndex, user, cross, lofted });
+    this.emit({ type: 'pass', playerId: from.id, team: from.teamIndex, user, cross, lofted, through });
   },
 
   pressureCount(teamIndex, x, z, radius) {
@@ -243,7 +312,8 @@ export default {
   // Shooting
   // -----------------------------------------------------------------------
 
-  shoot(p, charge = 0.5, aimX = 0, isAI = false) {
+  shoot(p, charge = 0.5, aimX = 0, isAI = false, opts = {}) {
+    const timed = !!opts.timed && !isAI;
     const b = this.ball;
     const dir = p.attackDir;
     const goalZ = dir * FIELD.halfL;
@@ -276,11 +346,13 @@ export default {
     const pressure = this.pressureCount(p.teamIndex, p.x, p.z, 2.4);
     const tidy = clamp((p.attrs.shooting / 100) * (0.8 + 0.2 * staminaFactor(p)), 0.2, 1);
     let err = (isAI ? 0.26 : 0.105) * (1.38 - tidy)
-      * (1 + pressure * 0.32 + dGoal * 0.017 + (1 - staminaFactor(p)) * 0.6);
+      * (1 + pressure * 0.32 + dGoal * 0.017 + (1 - staminaFactor(p)) * 0.6)
+      * (this.preset?.shotError ?? 1);
     if (isAI) {
       if (p.teamIndex === 1) err /= this.diff.aiAccuracy;
     } else {
       err /= this.diff.userAssist;
+      if (timed) err *= 0.62; // green timed finish: much tighter spread
     }
     const a = (this.rng() * 2 - 1) * Math.max(0.006, err);
     const cs = Math.cos(a);
@@ -341,7 +413,7 @@ export default {
 
     this.teamInPossession = p.teamIndex;
     this.userCharge = 0;
-    this.emit({ type: 'shot', playerId: p.id, team: p.teamIndex, user: !isAI });
+    this.emit({ type: 'shot', playerId: p.id, team: p.teamIndex, user: !isAI, timed });
   },
 
   markShotOnTarget(shooter) {
@@ -449,7 +521,8 @@ export default {
       if (this.time < owner.controlUntil) return;
       const base = kind === 'slide' ? 0.68 : 0.58;
       const styleBonus = p.team.style.tackleBonus ?? 0;
-      let chance = base + (p.attrs.defending - owner.attrs.dribbling) * 0.006 + styleBonus + (this.diff.userAssist - 1) * 0.12;
+      let chance = base + (p.attrs.defending - owner.attrs.dribbling) * 0.006 + styleBonus
+        + (this.preset?.manualTackle ?? 0) + (this.diff.userAssist - 1) * 0.12;
       if (owner.isPro) chance *= 0.92;
       chance = clamp(chance, 0.25, 0.93);
       if (kind === 'slide') p.slideResolved = true; else p.lungeResolved = true;
@@ -485,6 +558,7 @@ export default {
       if (d > 1.45) continue;
       p.tackleCooldown = 1.15 + this.rng() * 0.4;
       let chance = 0.25 + (p.attrs.defending - owner.attrs.dribbling) * 0.006 + (p.team.style.tackleBonus ?? 0);
+      chance *= this.preset?.aiAutoTackle ?? 1;
       if (oppTeam.index === 1) chance += 0.035 * (this.diff.aiPress - 1);
       if (owner.isPro) chance *= 0.9;
       chance = clamp(chance, 0.06, 0.5);

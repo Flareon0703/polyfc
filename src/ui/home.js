@@ -3,6 +3,7 @@
 import { CLUBS, CLUB_IDS, CLUB_LIST, getRivalryBetween, prestigeStars } from '../data/clubs.js';
 import { PLAYSTYLES, STYLE_ORDER, styleEdge } from '../data/playstyles.js';
 import { DIFFICULTIES } from '../data/origins.js';
+import { GAMEPLAY_PRESETS, PRESET_ORDER } from '../data/gameplay.js';
 import { computeTable } from '../engine/league.js';
 import {
   crest, icon, stylePill, rivalryStrip, prestige, rivalryBadge, styleEdgeChip, esc, bar, emptyState,
@@ -136,7 +137,8 @@ export function freeplayState(app) {
   const styleId = fp.styleId && PLAYSTYLES[fp.styleId] ? fp.styleId : club.playstyle;
   const difficultyId = DIFFICULTIES[fp.difficultyId] ? fp.difficultyId : 'pro';
   const minutes = [2, 3, 4, 6].includes(Number(fp.minutes)) ? Number(fp.minutes) : 4;
-  return { clubId: club.id, oppId, styleId, useDna: !fp.styleId, difficultyId, minutes };
+  const preset = GAMEPLAY_PRESETS[fp.preset] ? fp.preset : 'competitive';
+  return { clubId: club.id, oppId, styleId, useDna: !fp.styleId, difficultyId, minutes, preset };
 }
 
 export function freeplaySetupScreen(app) {
@@ -145,13 +147,14 @@ export function freeplaySetupScreen(app) {
   const opp = CLUBS[fp.oppId];
   const style = PLAYSTYLES[fp.styleId];
   const diff = DIFFICULTIES[fp.difficultyId];
+  const preset = GAMEPLAY_PRESETS[fp.preset] ?? GAMEPLAY_PRESETS.competitive;
   const rivalry = getRivalryBetween(club.id, opp.id);
   const edge = styleEdge(fp.styleId, opp.playstyle);
   const oppStyle = PLAYSTYLES[opp.playstyle];
 
   const clubTile = (c, selected, action, otherId) => {
     const isOther = c.id === otherId;
-    return `<button class="club-tile ${selected ? 'selected' : ''} ${isOther ? 'is-other' : ''}" data-action="${action}" data-club="${c.id}">
+    return `<button class="club-tile ${selected ? 'selected' : ''} ${isOther ? 'is-other' : ''}" data-action="${action}" data-club="${c.id}" title="${isOther ? 'Swap sides' : `Pick ${c.shortName}`}">
       ${crest(c.id, 44)}
       <span class="club-tile-body">
         <b>${esc(c.shortName)}</b>
@@ -235,10 +238,17 @@ export function freeplaySetupScreen(app) {
             <p class="opt-desc">Real-time minutes. A 4-minute match is the full PolyFC experience.</p>
           </div>
 
+          <div class="opt-block">
+            <label class="opt-label">Gameplay preset</label>
+            <div class="seg">${PRESET_ORDER.map((id) => `<button class="seg-btn ${fp.preset === id ? 'selected' : ''}" data-action="fp-preset" data-value="${id}">${esc(GAMEPLAY_PRESETS[id].name)}</button>`).join('')}</div>
+            <p class="opt-desc"><b>${esc(preset.tagline)}.</b> ${esc(preset.desc)}</p>
+          </div>
+
           <div class="controls-mini">
             <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows <span>move</span></div>
             <div><kbd>Shift</kbd> <span>sprint</span> · <kbd>Space</kbd> <span>pass / tackle</span></div>
-            <div><kbd>F</kbd> hold <span>shoot</span> · tap <span>slide</span> · <kbd>Q</kbd> <span>switch</span></div>
+            <div><kbd>V</kbd> or <kbd>Shift</kbd>+<kbd>Space</kbd> <span>through ball</span></div>
+            <div><kbd>F</kbd> hold, release in green <span>timed finish</span> · tap <span>slide</span> · <kbd>Q</kbd> <span>switch</span></div>
             <div><kbd>Esc</kbd> <span>pause</span> · On phones, use the on-screen stick and buttons</div>
           </div>
 

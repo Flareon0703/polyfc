@@ -73,6 +73,35 @@ export class MatchView {
     const h = this.canvas.clientHeight || window.innerHeight;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = Math.max(0.2, w / Math.max(1, h));
+    this.applyLens();
+    this._rw = w;
+    this._rh = h;
+  }
+
+  /** Camera lens + follow distances for the current screen shape. */
+  lensFor(aspect = this.camera.aspect) {
+    if (this.mode === 'showcase') {
+      return { fov: aspect < 0.8 ? 46 : 42, y: 28, dz: 57, look: 0, lookX: 1, minZ: -99 };
+    }
+    let fov = 48;
+    if (aspect < 1.1) fov = clamp(48 + (1.1 - aspect) * 16, 48, 64);
+    else if (aspect > 1.8) fov = clamp(48 - (aspect - 1.8) * 4, 44, 48);
+    const narrow = clamp((1 - aspect) / 0.55, 0, 1);
+    return {
+      fov,
+      y: 16.6 + narrow * 2.2,
+      dz: 25.5 - narrow * 1.8,
+      look: 10.2 + narrow * 0.8,
+      lookX: 0.55,
+      // Keep the own goal line near the bottom of the screen instead of
+      // retreating far behind the net when the ball is deep.
+      minZ: -FIELD.halfL - 11,
+    };
+  }
+
+  applyLens() {
+    const lens = this.lensFor();
+    this.camera.fov = lens.fov;
     this.camera.updateProjectionMatrix();
   }
 
@@ -97,8 +126,7 @@ export class MatchView {
     this.clearMatch();
     this.loadStadium(clubId, `show-${clubId}`);
     this.mode = 'showcase';
-    this.camera.fov = 42;
-    this.camera.updateProjectionMatrix();
+    this.applyLens();
   }
 
   clearMatch() {
@@ -122,8 +150,7 @@ export class MatchView {
     const homeId = engine.userTeam.clubId;
     this.loadStadium(homeId, `match-${homeId}-${engine.oppTeam.clubId}`);
     this.mode = 'match';
-    this.camera.fov = 48;
-    this.camera.updateProjectionMatrix();
+    this.applyLens();
 
     const group = new THREE.Group();
     this.matchGroup = group;
@@ -170,8 +197,9 @@ export class MatchView {
 
     this.match = { engine };
     this.shake = 0;
-    this.camPos.set(0, 16.5, -27);
-    this.camLook.set(0, 0.6, 0);
+    const startLens = this.lensFor();
+    this.camPos.set(0, startLens.y, -startLens.dz);
+    this.camLook.set(0, 0.4, startLens.look);
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
   }
@@ -190,7 +218,6 @@ export class MatchView {
     const r = 57;
     this.camera.position.set(Math.sin(a) * r, 28 + Math.sin(this.orbitT * 0.45) * 2.2, Math.cos(a) * r);
     this.camera.lookAt(-6.5, 1.2, 0);
-    this.camera.fov = 42;
   }
 
   updateMatch(dt, engine) {
@@ -224,14 +251,15 @@ export class MatchView {
     }
 
     // End-to-end camera behind the user's own goal (the user attacks +z).
+    const lens = this.lensFor();
     const k1 = Math.min(1, dt * 3.0);
     const k2 = Math.min(1, dt * 2.2);
     const wantX = clamp(b.x * 0.42, -9, 9);
-    const wantZ = clamp(b.z - 25.5, -53, 4);
-    const wantLookX = clamp(b.x * 0.55, -10, 10);
-    const wantLookZ = clamp(b.z + 9.5, -22, 40);
+    const wantZ = clamp(b.z - lens.dz, lens.minZ, 4);
+    const wantLookX = clamp(b.x * lens.lookX, -10, 10);
+    const wantLookZ = clamp(b.z + lens.look, -FIELD.halfL + 6, FIELD.halfL - 2);
     this.camPos.x += (wantX - this.camPos.x) * k1;
-    this.camPos.y += (16.6 - this.camPos.y) * k1;
+    this.camPos.y += (lens.y - this.camPos.y) * k1;
     this.camPos.z += (wantZ - this.camPos.z) * k2;
     this.camLook.x += (wantLookX - this.camLook.x) * k1;
     this.camLook.y += (0.4 - this.camLook.y) * k1;
@@ -247,6 +275,10 @@ export class MatchView {
   }
 
   render() {
+    // Catch missed resize events (mobile rotation, address bar, hidden tabs).
+    const w = this.canvas.clientWidth || window.innerWidth;
+    const h = this.canvas.clientHeight || window.innerHeight;
+    if (w !== this._rw || h !== this._rh) this.resize();
     this.renderer.render(this.scene, this.camera);
   }
 }

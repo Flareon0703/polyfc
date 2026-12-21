@@ -3,6 +3,7 @@
 // Actions, AI and ball physics live in sibling mixins (see match.js).
 
 import { mulberry32, hashSeed } from './rng.js';
+import { getPreset } from '../data/gameplay.js';
 import {
   FIELD, BASE_X, clamp, dist2, normalizeInput, makeRuntimePlayer, makeTeamStats, round1,
 } from './match-helpers.js';
@@ -20,6 +21,7 @@ export class MatchCore {
     this.diff = config.difficulty ?? {
       id: 'pro', aiSpeed: 1, aiReaction: 1, aiAccuracy: 1, aiPress: 1, userAssist: 1,
     };
+    this.preset = getPreset(config.preset);
     this.userControl = config.userControl ?? 'team'; // 'team' | 'pro' | 'ai'
     this.userIsHome = config.userIsHome !== false;
     this.rivalryName = config.rivalryName ?? null;
@@ -37,6 +39,7 @@ export class MatchCore {
     this.secondHalfKickoffTeam = 1;
     this.activeId = null;
     this.userCharge = 0;
+    this.userShootArmed = false;
     this.manualSwitchTimer = 0;
     this.callCooldown = 0;
     this.forcePass = null;
@@ -50,7 +53,7 @@ export class MatchCore {
     this.ball = {
       x: 0, y: FIELD.ballR, z: 0, vx: 0, vy: 0, vz: 0,
       owner: null, inPass: false, passTeam: null, passTargetId: null, passFromId: null,
-      passKind: null, isShot: false, shotBy: null, shotTeam: null, shotSeq: 0,
+      passKind: null, passTargetX: 0, passTargetZ: 0, isShot: false, shotBy: null, shotTeam: null, shotSeq: 0,
       shotRange: 0, assistCandidate: null, lastTouchTeam: null, lastTouchId: null,
       pickupLockId: null, pickupLockUntil: 0, lastSavedSeq: null,
     };
@@ -116,12 +119,12 @@ export class MatchCore {
 
   updateActiveSelection(force = false) {
     if (this.userControl === 'ai' || !this.teams[0]) {
-      if (this.activeId !== null) { this.activeId = null; this.userCharge = 0; }
+      if (this.activeId !== null) { this.activeId = null; this.userCharge = 0; this.userShootArmed = false; }
       this.markActiveFlags();
       return;
     }
     if (this.userControl === 'pro' && this.proPlayer) {
-      if (this.activeId !== this.proPlayer.id) { this.activeId = this.proPlayer.id; this.userCharge = 0; }
+      if (this.activeId !== this.proPlayer.id) { this.activeId = this.proPlayer.id; this.userCharge = 0; this.userShootArmed = false; }
       this.markActiveFlags();
       return;
     }
@@ -160,6 +163,7 @@ export class MatchCore {
     if (nextId !== this.activeId) {
       this.activeId = nextId;
       this.userCharge = 0;
+      this.userShootArmed = false;
       this.forcePass = null;
     }
     this.markActiveFlags();
@@ -177,6 +181,7 @@ export class MatchCore {
     this.activeId = next.id;
     this.manualSwitchTimer = 2.2;
     this.userCharge = 0;
+    this.userShootArmed = false;
     this.markActiveFlags();
     this.emit({ type: 'switch' });
   }
@@ -189,6 +194,7 @@ export class MatchCore {
     const b = this.ball;
     this.phase = 'play';
     this.userCharge = 0;
+    this.userShootArmed = false;
     this.forcePass = null;
     this.setPiece = null;
     this.lastCompletedPass = null;
@@ -196,6 +202,7 @@ export class MatchCore {
     this.manualSwitchTimer = 0;
     b.owner = null; b.inPass = false; b.isShot = false;
     b.passTeam = null; b.passTargetId = null; b.passFromId = null; b.passKind = null;
+    b.passTargetX = 0; b.passTargetZ = 0;
     b.shotBy = null; b.shotTeam = null; b.assistCandidate = null;
     b.pickupLockId = null; b.lastSavedSeq = null;
     b.lastTouchTeam = null; b.lastTouchId = null;
@@ -240,6 +247,7 @@ export class MatchCore {
   enterHalftime() {
     this.phase = 'halftime';
     this.userCharge = 0;
+    this.userShootArmed = false;
     for (const p of this.players) { p.vx = 0; p.vz = 0; p.sprinting = false; }
     this.emit({ type: 'halftime', score: [this.teams[0].score, this.teams[1].score] });
   }
@@ -255,6 +263,7 @@ export class MatchCore {
   enterFulltime() {
     this.phase = 'fulltime';
     this.userCharge = 0;
+    this.userShootArmed = false;
     for (const p of this.players) { p.vx = 0; p.vz = 0; p.sprinting = false; }
     this.finalizeRatings();
     this.emit({
