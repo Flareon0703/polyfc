@@ -17,8 +17,8 @@ Any static file server works too (for example `npx serve .` or `python -m http.s
 ## Modes
 
 - **Manager Mode** — take a job at one of eight fictional clubs. Five live ratings (Board, Fans, Tactical, Man-management, Media) decide your grade and whether the board keeps faith. Set training focus and team talks, switch between six playstyles with growing familiarity, manage morale, chase the Golden Boot and survive the board's expectations across a 14-round double round-robin season.
-- **Player Career Mode** — build a pro from four origins, each with a three-chapter backstory, an origin trait and a personal rival. Play matches as your pro (or simulate), earn attribute points, upgrade attributes, master your playstyle, make story decisions, chase milestones and pick your next club from contract offers at the end of each season.
-- **World Cup** — pick one of 16 national teams, get drawn into one of four seeded groups and lead your nation through three group matchdays, the quarter-finals, the semi-finals and the final. Play or simulate every match. Win or draw to earn attribute points and spend them to make your squad stronger.
+- **Player Career Mode** — build a pro from four origins, each with a three-chapter backstory, an origin trait and a personal rival. Play matches as your pro (or simulate), earn attribute points (AP), upgrade attributes, master your playstyle, make story decisions, chase milestones and pick your next club from contract offers at the end of each season.
+- **World Cup** — pick one of 16 national teams, get drawn into one of four seeded groups and lead your nation through three group matchdays, the quarter-finals, the semi-finals and the final. Play or simulate every match. Every match earns attribute points (AP); spend them to make your squad stronger.
 - **Freeplay** — any club against any club, any playstyle, three difficulty levels, 2–6 minute matches and a choice of **Authentic** or **Competitive** gameplay preset. Nothing is saved to a league.
 
 ## The world
@@ -26,13 +26,13 @@ Any static file server works too (for example `npx serve .` or `python -m http.s
 - 8 clubs: Northbridge FC, Kingsmoor United, Redhaven Athletic, Solaris SC, Ironvale Town, Verdant City, AFC Meridian, Blackwater Rovers.
 - 6 playstyles: High Press, Tiki-Taka, Counter Attack, Wing Play, Total Football, Low Block. Each changes how the AI moves, presses, passes and shoots. Tactical edges (each style beats two others and struggles against two): High Press beats Tiki-Taka and Wing Play; Tiki-Taka beats Low Block and Counter Attack; Counter Attack beats High Press and Total Football; Wing Play beats Tiki-Taka and Low Block; Total Football beats High Press and Low Block; Low Block beats Counter Attack and Total Football.
 - 4 rivalries: The Forge Derby (Northbridge vs Ironvale), The Crown & Anchor (Redhaven vs Kingsmoor), The River Run (Verdant vs Meridian), The Eclipse Derby (Solaris vs Blackwater).
-- 16 national teams for the World Cup: Brazil, England, France, Argentina, Spain, Portugal, Germany, Netherlands, Italy, Morocco, Japan, Mexico, Nigeria, Ghana, Ireland and Jamaica. Each has its own crest, kit colours, playstyle, coach and 10-player squad with real marquee stars (for example Marcus Kane, Julian Crest, Mateo Silva) plus generated team-mates.
+- 16 national teams for the World Cup: Brazil, England, France, Argentina, Spain, Portugal, Germany, Netherlands, Italy, Morocco, Japan, Mexico, Nigeria, Ghana, Ireland and Jamaica. Each has its own crest, kit colours, playstyle, coach and a 10-player squad. Six nations include marquee stars from the league squads (for example Marcus Kane and Julian Crest for England, Rafael Vela for Brazil, Kofi Mensah for Ghana); the other players are generated for each nation.
 
 ## World Cup and attribute points
 
 - **Format** — 16 nations in four groups of four (A–D), drawn by seed. Each team plays three group matches. The top two in each group go to the quarter-finals (A1 vs B2, C1 vs D2, B1 vs A2, D1 vs C2), then the semi-finals and the final.
 - **Matches** — every match uses the Authentic preset and Pro difficulty. You can play it live or simulate it. Draws in knockout matches go to a penalty shootout, and every tie is decided. If your nation is knocked out, the rest of the bracket is simulated to the final and the champion is crowned.
-- **Attribute points (AP)** — you start with 3 AP. Every World Cup match earns AP: 2 for a win, 1 for a draw, 1 more for scoring two or more goals, and 5 more for winning the final. 1 AP raises one squad attribute by 1 point (up to 99), and the player's OVR updates immediately. Player Career uses the same currency for your pro.
+- **Attribute points (AP)** — you start with 3 AP. Every World Cup match earns 2 AP, plus 2 more for a win (1 for a draw), 1 more for scoring two or more goals, and 5 more for winning the final. 1 AP raises one squad attribute by 1 point (up to 99), and the player's OVR updates immediately. Player Career uses the same currency for your pro.
 - **Squad** — each squad has 10 players (2 GK, 3 DEF, 3 MID, 2 FWD). Open the Squad tab to see attributes and spend AP on any player; upgraded players keep their new ratings in the next live match.
 - **Saving** — the active tournament, bracket, squad upgrades and AP are saved with the rest of your progress.
 

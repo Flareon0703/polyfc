@@ -7,6 +7,7 @@ import {
   stageTitle, worldCupFinishLabel, worldCupFinishSentence, getWorldCupNextInfo, getWorldCupGroupTables, computeGroupTable,
   getWorldCupProgress, getWorldCupStarters, getSquadOvr, getWorldCupBracket, getUserFixtures,
   getFixtureOutcome, winnerOf, getWorldCupTopScorers,
+  WC_START_AP, WC_AP_TIPS, worldCupApRuleText,
 } from '../engine/worldcup.js';
 import {
   crest, icon, stylePill, styleEdgeChip, bar, esc, statCompare, emptyState,
@@ -237,7 +238,7 @@ function wcDoneCard(state) {
       <div><b>${rec.gf}-${rec.ga}</b><span>goals</span></div>
     </div>
     <div class="wc-done-foot">
-      <p class="target-note">${icon('bolt', 13)} <span>Attribute points: <b>${state.apEarned}</b> earned, <b>${Math.max(0, state.apEarned - state.ap)}</b> spent, <b>${state.ap}</b> left.</span></p>
+      <p class="target-note">${icon('bolt', 13)} <span>Attribute points: <b>${WC_START_AP}</b> at the start + <b>${state.apEarned}</b> earned from matches, <b>${Math.max(0, WC_START_AP + state.apEarned - state.ap)}</b> spent, <b>${state.ap}</b> left.</span></p>
       <div class="wc-done-actions">
         <button class="btn btn-lime" data-action="wc-new">${icon('refresh', 15)} New World Cup</button>
         <button class="btn btn-ghost" data-action="wc-tab" data-tab="tournament">${icon('chart', 15)} View bracket</button>
@@ -256,10 +257,10 @@ function wcApPanel(state) {
         <b>${active && state.ap > 0 ? 'Upgrade your squad' : active ? 'Earn more AP' : 'Points earned'}</b>
         <p>${active
     ? (state.ap > 0 ? 'Spend AP on any player in your squad. Each point adds +1 to one attribute.' : 'Play the next match to earn more attribute points.')
-    : `${state.apEarned} attribute points earned across your World Cup run.`}</p>
+    : `${state.apEarned} attribute points earned from matches during your World Cup run.`}</p>
       </div>
     </div>
-    <div class="wc-ap-tips"><span>+2 every match</span><span>+2 win</span><span>+1 draw</span><span>+1 for 2+ goals</span><span>+5 final win</span></div>
+    <div class="wc-ap-tips">${WC_AP_TIPS.map((t) => `<span>${esc(t)}</span>`).join('')}</div>
     ${active && state.ap > 0 ? `<button class="btn btn-lime btn-block" data-action="wc-tab" data-tab="squad">${icon('users', 15)} Spend attribute points</button>` : ''}
   </section>`;
 }
@@ -317,7 +318,7 @@ function wcSquadTab(app, state) {
       ${wcApPanel(state)}
       <section class="panel">
         <div class="panel-head"><h2>${icon('info', 18)} How it works</h2></div>
-        <div class="job-box"><div class="job-box-label">${icon('bolt', 13)} Earning AP</div><p>+2 for every match, +2 for a win, +1 for a draw, +1 when you score 2 or more goals, and +5 for winning the final.</p></div>
+        <div class="job-box"><div class="job-box-label">${icon('bolt', 13)} Earning AP</div><p>${esc(worldCupApRuleText())}</p></div>
         <div class="job-box"><div class="job-box-label">${icon('users', 13)} Spending AP</div><p>1 AP raises one attribute by +1 (max 99). Overall rises when the upgrade lands on a key attribute for the player's role. Upgrades apply to your next match straight away.</p></div>
       </section>
     </div>

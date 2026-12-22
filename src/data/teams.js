@@ -9,7 +9,3 @@ export const TEAMS = { ...CLUBS, ...NATIONS };
 export function getTeam(id) {
   return TEAMS[id] ?? null;
 }
-
-export function isNation(id) {
-  return !!NATIONS[id];
-}

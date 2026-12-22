@@ -80,6 +80,12 @@ section('Draw and fixtures');
   const info = W.getWorldCupNextInfo(st);
   ok(info && info.stage === 'group' && info.roundLabel.includes('Group'), 'next info is a group match');
   eq(W.getWorldCupProgress(st), `Group ${st.userGroup} · Matchday 1 of 3`, 'progress label');
+  // Only the user's next fixture can be finalized.
+  const foreign = st.fixtures.find((f) => f.home !== 'england' && f.away !== 'england');
+  eq(W.finalizeWorldCupRound(st, { fixtureId: foreign.id, gf: 5, ga: 0, goalsFor: [], goalsAgainst: [] }), null, 'foreign fixture rejected');
+  eq(st.record.played, 0, 'foreign fixture leaves record alone');
+  eq(foreign.played, false, 'foreign fixture stays unplayed');
+  eq(W.getWorldCupNextInfo(st).fixture.id, info.fixture.id, 'next fixture unchanged after rejection');
   const tables = W.getWorldCupGroupTables(st);
   eq(tables.length, 4, 'four group tables');
   ok(tables.every((t) => t.rows.length === 4 && t.rows.every((r) => r.played === 0 && r.pts === 0)), 'tables start empty');
@@ -169,8 +175,10 @@ function fakeResult(st, gf, ga, simulated = false) {
   eq(st.status, 'done', 'champion run done');
   eq(st.userFinish, 'champion', 'userFinish champion');
   eq(st.champion, 'brazil', 'champion is user nation');
+  eq(reviews[0].apGain, 5, '2-0 win earns 5 AP');
   eq(reviews[reviews.length - 1].apGain, 2 + 2 + 1 + 5, 'final win gives +5 AP bonus');
   eq(st.ap, W.WC_START_AP + reviews.reduce((s, r) => s + r.apGain, 0), 'AP total = start + all gains');
+  eq(st.apEarned, reviews.reduce((s, r) => s + r.apGain, 0), 'apEarned counts match gains only');
   eq(st.record.played, 6, 'champion plays 6 matches');
   eq(st.record.won, 6, 'champion wins 6');
   eq(st.record.gf, 12, 'goals for');
@@ -220,7 +228,9 @@ section('Group-stage exit still finishes the bracket');
   ok(st.fixtures.filter((f) => f.stage === 'sf').length === 2, 'SF simulated after exit');
   ok(st.fixtures.filter((f) => f.stage === 'final').length === 1 && st.fixtures.find((f) => f.stage === 'final').played, 'final simulated after exit');
   ok(st.fixtures.every((f) => f.played), 'full bracket complete after group exit');
-  ok(reviews[0].stage === 'group' && reviews[2].apGain >= 2, 'AP still earned in defeats');
+  eq(reviews[0].apGain, 2, '0-1 defeat still earns 2 AP');
+  eq(st.apEarned, 6, 'apEarned after three defeats');
+  eq(st.ap, W.WC_START_AP + 6, 'AP total after three defeats');
   const next = W.getWorldCupNextInfo(st);
   eq(next, null, 'no next match after exit');
   // Group tie-breaks: table rows all have pos 1..4.
@@ -292,6 +302,8 @@ section('Random simulated tournaments');
       const rev = W.finalizeWorldCupRound(st, res);
       ok(!!rev, `seed ${seed}: review`);
       ok(rev.headline?.title && rev.headline?.body, `seed ${seed}: headline text`);
+      const wantGain = 2 + (rev.outcome === 'W' ? 2 : rev.outcome === 'D' ? 1 : 0) + (rev.gf >= 2 ? 1 : 0) + (rev.finish === 'champion' ? 5 : 0);
+      eq(rev.apGain, wantGain, `seed ${seed}: AP gain matches rules`);
       apFromReviews += rev.apGain;
       if (st.status === 'active') {
         const n = W.getWorldCupNextInfo(st);
@@ -303,7 +315,7 @@ section('Random simulated tournaments');
     ok(['champion', 'runner-up', 'sf', 'qf', 'group'].includes(st.userFinish), `seed ${seed}: valid finish`);
     finishes[st.userFinish] = (finishes[st.userFinish] ?? 0) + 1;
     eq(st.ap, W.WC_START_AP + apFromReviews, `seed ${seed}: AP accounting`);
-    eq(st.apEarned, W.WC_START_AP + apFromReviews, `seed ${seed}: AP earned accounting`);
+    eq(st.apEarned, apFromReviews, `seed ${seed}: AP earned accounting`);
     eq(st.record.played, W.getUserFixtures(st).filter((f) => f.played).length, `seed ${seed}: record matches fixtures`);
     eq(st.record.won + st.record.drawn + st.record.lost, st.record.played, `seed ${seed}: W+D+L = played`);
     ok(!!st.champion, `seed ${seed}: champion decided`);
@@ -367,6 +379,63 @@ section('Live engine with nations');
 }
 
 // ---------------------------------------------------------------------------
+section('Live-shaped result reporting');
+// ---------------------------------------------------------------------------
+{
+  // Find a seed where the user's first match is away.
+  let st = null;
+  let info = null;
+  for (const nationId of ['japan', 'ireland', 'jamaica', 'ghana', 'england']) {
+    for (let seed = 1; seed < 60 && !st; seed++) {
+      const s = W.createWorldCupState({ nationId, seed });
+      const n = W.getWorldCupNextInfo(s);
+      if (n && !n.isHome) { st = s; info = n; }
+    }
+    if (st) break;
+  }
+  ok(!!st, 'found an away group fixture');
+  if (st) {
+    const me = st.squad.find((p) => p.role === 'FWD');
+    const oppPlayer = W.buildNationSquad(info.oppId).find((p) => p.role === 'FWD');
+    const live = {
+      fixtureId: info.fixture.id, oppClubId: info.oppId, isHome: false, gf: 3, ga: 1,
+      goalsFor: [
+        { playerId: me.id, playerName: me.name, assistId: null, assistName: null, minute: 12, clubId: st.nationId },
+        { playerId: me.id, playerName: me.name, assistId: null, assistName: null, minute: 44, clubId: st.nationId },
+        { playerId: 'own-goal', playerName: oppPlayer.name, assistId: null, assistName: null, minute: 70, clubId: st.nationId },
+      ],
+      goalsAgainst: [
+        { playerId: oppPlayer.id, playerName: oppPlayer.name, assistId: null, assistName: null, minute: 30, clubId: info.oppId },
+      ],
+      stats: { possession: [46, 54], shots: [11, 9], shotsOnTarget: [6, 3], passAccuracy: [81, 85], corners: [2, 5] },
+      simulated: false, pro: { rating: 6.5, goals: 0, assists: 0, motm: false, minutesPlayed: 90 },
+    };
+    const rev = W.finalizeWorldCupRound(st, live);
+    ok(!!rev, 'live-shaped result accepted');
+    eq(rev.outcome, 'W', 'live away win outcome');
+    eq(rev.isHome, false, 'review keeps away flag');
+    eq(rev.simulated, false, 'review keeps live flag');
+    eq(rev.apGain, 2 + 2 + 1, 'live 3-1 win earns 5 AP');
+    eq(st.record.played, 1, 'live result recorded');
+    eq(st.record.gf, 3, 'live GF counted for user');
+    eq(st.record.ga, 1, 'live GA counted for user');
+    const fx = st.fixtures.find((f) => f.id === info.fixture.id);
+    eq(fx.scoreH, 1, 'away user score stored on home side');
+    eq(fx.scoreA, 3, 'away user score stored on away side');
+    eq(rev.goalsFor.length, 3, 'live goals for kept');
+    const boot = W.getWorldCupTopScorers(st, 10);
+    const row = boot.find((r) => r.playerId === me.id);
+    ok(row && row.goals === 2, 'live goals credited to user scorer');
+  }
+  // Missing stats fall back to defaults instead of crashing.
+  const st2 = W.createWorldCupState({ nationId: 'england', seed: 11 });
+  const info2 = W.getWorldCupNextInfo(st2);
+  const rev2 = W.finalizeWorldCupRound(st2, { fixtureId: info2.fixture.id, gf: 0, ga: 0, simulated: true });
+  ok(rev2 && Array.isArray(rev2.stats.possession) && rev2.stats.possession.length === 2, 'missing stats fall back to defaults');
+  eq(rev2.apGain, 3, '0-0 draw earns 3 AP');
+}
+
+// ---------------------------------------------------------------------------
 section('Save validation');
 // ---------------------------------------------------------------------------
 {
@@ -389,6 +458,30 @@ section('Save validation');
   eq(S.loadSave().worldCup, null, 'bad squad worldCup is dropped');
   store[S.SAVE_KEY] = JSON.stringify({ ...base, worldCup: { ...good, ap: 'lots' } });
   eq(S.loadSave().worldCup, null, 'bad AP worldCup is dropped');
+  for (const [label, patch] of [
+    ['negative AP', { ap: -5 }],
+    ['empty squad', { squad: [] }],
+    ['null squad entry', { squad: [null, ...good.squad.slice(1)] }],
+    ['duplicate player ids', { squad: [good.squad[0], ...good.squad.slice(0, 9)] }],
+    ['broken attrs', { squad: [{ ...good.squad[0], attrs: {} }, ...good.squad.slice(1)] }],
+    ['bad status', { status: 'weird' }],
+    ['bad stage', { stage: 'foo' }],
+    ['bad round', { round: 0 }],
+    ['bad groups', { groups: { ...good.groups, A: ['brazil'] } }],
+    ['bad news', { news: 'nope' }],
+    ['bad record', { record: { ...good.record, played: 'one' } }],
+    ['bad finish', { userFinish: 'winner' }],
+    ['bad champion', { champion: 'atlantis' }],
+  ]) {
+    store[S.SAVE_KEY] = JSON.stringify({ ...base, worldCup: { ...good, ...patch } });
+    eq(S.loadSave().worldCup, null, `${label} worldCup is dropped`);
+  }
+  store[S.SAVE_KEY] = JSON.stringify({ ...base, worldCup: { ...good, apEarned: 'x', difficultyId: '???', scorers: null } });
+  const fixed = S.loadSave().worldCup;
+  ok(fixed && fixed.apEarned === 0 && fixed.difficultyId === 'pro' && fixed.scorers && typeof fixed.scorers === 'object', 'loose fields are normalized');
+  store[S.SAVE_KEY] = JSON.stringify({ ...base, worldCup: { ...good, apVersion: undefined, apEarned: 11 } });
+  const legacy = S.loadSave().worldCup;
+  ok(legacy && legacy.apEarned === 8 && legacy.apVersion === 2, 'legacy apEarned is converted to match-only gains');
   store[S.SAVE_KEY] = JSON.stringify({ ...base, manager: null, career: null });
   eq(S.loadSave().worldCup, null, 'missing worldCup stays null');
   delete globalThis.localStorage;

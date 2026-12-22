@@ -13,8 +13,23 @@ import { mulberry32, hashSeed, shuffle, clamp, uid } from './rng.js';
 
 export const WC_GROUP_IDS = ['A', 'B', 'C', 'D'];
 export const WC_ROLE_ORDER = ['GK', 'DEF', 'MID', 'FWD'];
-export const WC_SQUAD_SIZE = 10;
 export const WC_START_AP = 3;
+
+// Single source for the attribute point (AP) rules. The UI chips, the help
+// text and the README all describe this table.
+export const WC_AP_RULES = { start: WC_START_AP, match: 2, win: 2, draw: 1, goals: 1, goalsFor: 2, finalWin: 5 };
+export const WC_AP_TIPS = [
+  `+${WC_AP_RULES.match} every match`,
+  `+${WC_AP_RULES.win} win`,
+  `+${WC_AP_RULES.draw} draw`,
+  `+${WC_AP_RULES.goals} for ${WC_AP_RULES.goalsFor}+ goals`,
+  `+${WC_AP_RULES.finalWin} final win`,
+];
+
+export function worldCupApRuleText() {
+  return `+${WC_AP_RULES.match} for every match, +${WC_AP_RULES.win} for a win, +${WC_AP_RULES.draw} for a draw, `
+    + `+${WC_AP_RULES.goals} when you score ${WC_AP_RULES.goalsFor} or more goals, and +${WC_AP_RULES.finalWin} for winning the final.`;
+}
 
 const ROLE_OFFSETS = {
   GK: { pace: -15, shooting: -30, passing: -8, dribbling: -14, defending: 7, physical: 2 },
@@ -200,14 +215,14 @@ export function createWorldCupState({ nationId, seed = 1, difficultyId = 'pro' }
     stage: 'group',
     round: 1,
     ap: WC_START_AP,
-    apEarned: WC_START_AP,
+    apEarned: 0,
+    apVersion: 2,
     scorers: {},
     record: { played: 0, won: 0, drawn: 0, lost: 0, gf: 0, ga: 0 },
     status: 'active',
     champion: null,
     userFinish: null,
     news: [],
-    lastReview: null,
   };
   const rivals = groups[userGroup].filter((id) => id !== nationId).map((id) => NATIONS[id].name);
   addNews(state, {
@@ -613,8 +628,9 @@ export function finalizeWorldCupRound(state, result) {
   if (!state || state.status !== 'active' || !result) return null;
   const info = getWorldCupNextInfo(state);
   if (!info) return null;
-  const fixture = state.fixtures.find((f) => f.id === result.fixtureId) ?? info.fixture;
-  if (!fixture || fixture.played) return null;
+  // Only the user's next fixture can be finalized.
+  const fixture = info.fixture;
+  if (result.fixtureId !== fixture.id || fixture.played) return null;
 
   const nationId = state.nationId;
   const isHome = fixture.home === nationId;
@@ -656,7 +672,9 @@ export function finalizeWorldCupRound(state, result) {
   else if (outcome === 'D') state.record.drawn += 1;
   else state.record.lost += 1;
 
-  let apGain = 2 + (outcome === 'W' ? 2 : outcome === 'D' ? 1 : 0) + (gf >= 2 ? 1 : 0);
+  let apGain = WC_AP_RULES.match
+    + (outcome === 'W' ? WC_AP_RULES.win : outcome === 'D' ? WC_AP_RULES.draw : 0)
+    + (gf >= WC_AP_RULES.goalsFor ? WC_AP_RULES.goals : 0);
 
   // 4. Simulate the rest of the matchday / round.
   if (stage === 'group') {
@@ -691,17 +709,14 @@ export function finalizeWorldCupRound(state, result) {
     }
   }
 
+  if (finish === 'champion') apGain += WC_AP_RULES.finalWin;
+  state.apEarned += apGain;
+  state.ap += apGain;
   if (finish) {
-    if (finish === 'champion') apGain += 5;
     if (stage !== 'final') simulateRestOfTournament(state);
     state.stage = 'done';
     state.status = 'done';
     state.userFinish = finish;
-    state.apEarned += apGain;
-    state.ap += apGain;
-  } else {
-    state.apEarned += apGain;
-    state.ap += apGain;
   }
 
   // 6. Headline, news and review.
@@ -734,7 +749,9 @@ export function finalizeWorldCupRound(state, result) {
     pens: pens ? { gf: pens.gf, ga: pens.ga } : null,
     goalsFor: result.goalsFor ?? [],
     goalsAgainst: result.goalsAgainst ?? [],
-    stats: result.stats,
+    stats: result.stats ?? {
+      possession: [50, 50], shots: [0, 0], shotsOnTarget: [0, 0], passAccuracy: [50, 50], corners: [0, 0],
+    },
     headline,
     apGain,
     apTotal: state.ap,
@@ -748,7 +765,6 @@ export function finalizeWorldCupRound(state, result) {
     groupTable: computeGroupTable(state, state.userGroup),
     record: { ...state.record },
   };
-  state.lastReview = review;
   return review;
 }
 
