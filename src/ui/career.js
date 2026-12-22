@@ -878,7 +878,7 @@ export function careerSeasonBody(app, review, { embedded = false } = {}) {
           <div class="kicker">Ballon d'Or · Season ${review.season} vote</div>
           <h3>${ballonDor.won ? `${esc(pro.name)} wins the Ballon d'Or!` : `${esc(pro.name)} finishes ${ordinal(ballonDor.rank)} in the vote`}</h3>
           <p>${ballonDor.won
-    ? `${esc(pro.name)} was voted the best player of the season at ${pro.ovr} OVR.${ballonDor.reward ? ` Reputation +${Number(ballonDor.reward.reputation).toFixed(1)}, fan love +${Number(ballonDor.reward.fans).toFixed(1)}, condition set to ${ballonDor.reward.condition}.` : ''}`
+    ? `${esc(pro.name)} was voted the best player of the season at ${pro.ovr} OVR.${ballonDor.reward ? ` Reputation +${Number(ballonDor.reward.reputation).toFixed(1)}, fan love +${Number(ballonDor.reward.fans).toFixed(1)}, condition set to ${ballonDor.reward.condition}.${ballonDor.reward.maxed ? ` (The award is worth +${BALLON_DOR.reward.reputation} reputation and +${BALLON_DOR.reward.fans} fan love; you are at the ${CAREER_FAME_MAX} fame maximum.)` : ''}` : ''}`
     : `${esc(ballonDor.winnerName)} takes the trophy this year. A great season put ${esc(pro.name)} among the contenders.`}</p>
         </div>
       </div>

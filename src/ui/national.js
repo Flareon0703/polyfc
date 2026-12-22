@@ -92,7 +92,7 @@ function nationHomeView(app, state, nation, continent) {
     ? `<b>${esc(pro.name)} is eligible for ${esc(nation.shortName)}.</b> You will be called up for the next ${esc(nation.shortName)} tournament at the end of the season.`
     : `<b>${esc(pro.name)} is not yet eligible for ${esc(nation.shortName)}.</b> Reach <b>${NATIONAL_MIN_OVR} OVR</b> to be called up. You are on ${pro.ovr} OVR — ${NATIONAL_MIN_OVR - pro.ovr} to go.`}
     </div>
-    ${lastCallup && !lastCallup.calledUp && state.status === 'season-end'
+    ${lastCallup && !lastCallup.calledUp && state.status === 'season-end' && lastCallup.season === state.season
     ? `<div class="warn-box">${icon('info', 15)} Not called up for ${esc(lastCallup.name)} ${lastCallup.year}: you finished that season on ${lastCallup.ovr ?? pro.ovr} OVR (${NATIONAL_MIN_OVR} needed).</div>`
     : ''}
     <div class="nat-rules">

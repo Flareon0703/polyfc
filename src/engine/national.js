@@ -15,8 +15,8 @@ import { mulberry32, hashSeed, shuffle, clamp, uid } from './rng.js';
 export const NATIONAL_MIN_OVR = 82;
 export const WORLD_CUP_SIZE = 16;
 export const CONTINENTAL_SIZE = 8;
-// Reputation and fan love run from 0 to 2000 in Player Career.
-export const FAME_MAX = 2000;
+// Reputation and fan love run from 0 to 4000 in Player Career.
+export const FAME_MAX = 4000;
 
 const WC_GROUP_IDS = ['A', 'B', 'C', 'D'];
 const CONT_GROUP_IDS = ['A', 'B'];
@@ -547,6 +547,8 @@ function simulateRestOfTournament(state, t) {
 function nationalHeadline({ t, me, opp, gf, ga, outcome, stage, finish, pens, group }) {
   const score = `${gf}-${ga}`;
   const penTxt = pens ? ` (${pens.gf}-${pens.ga} on penalties)` : '';
+  // Exit lines put the opponent first, so the shootout score follows that order.
+  const penTxtExit = pens ? ` (${pens.ga}-${pens.gf} on penalties)` : '';
   if (finish === 'champion') {
     return {
       tag: `${t.shortName} champions`,
@@ -571,7 +573,7 @@ function nationalHeadline({ t, me, opp, gf, ga, outcome, stage, finish, pens, gr
   if (finish === 'sf') {
     return {
       tag: 'Semi-final exit',
-      title: `${opp.shortName} ${ga}-${gf} ${me.shortName}${penTxt}: so close to the final`,
+      title: `${opp.shortName} ${ga}-${gf} ${me.shortName}${penTxtExit}: so close to the final`,
       body: `A brave ${t.name} run ends in the semi-finals. ${opp.name} move on; ${me.shortName} go home with their heads high.`,
     };
   }
@@ -585,7 +587,7 @@ function nationalHeadline({ t, me, opp, gf, ga, outcome, stage, finish, pens, gr
   if (finish === 'qf') {
     return {
       tag: 'Quarter-final exit',
-      title: `${opp.shortName} ${ga}-${gf} ${me.shortName}${penTxt}: the run ends here`,
+      title: `${opp.shortName} ${ga}-${gf} ${me.shortName}${penTxtExit}: the run ends here`,
       body: `${me.shortName} fall in the quarter-finals after a ${t.name} run to remember. ${opp.name} advance to the last four.`,
     };
   }

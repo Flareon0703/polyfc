@@ -29,7 +29,7 @@ import { clamp, mulberry32, hashSeed, shuffle, uid } from './rng.js';
 
 export const CAREER_ROUNDS = totalRounds(CLUB_IDS);
 
-// Reputation and fan love use a 0-2000 scale in Player Career. Condition
+// Reputation and fan love use a 0-4000 scale in Player Career. Condition
 // stays on 0-100. Old saves (0-100) are converted on load in state.js.
 export const CAREER_FAME_MAX = FAME_MAX;
 export const CAREER_RATINGS_VERSION = 2;
@@ -773,15 +773,20 @@ function resolveBallonDor(state, { avg, contributions, goldenBoot, teamPOTY, cha
     state.ratings.fans = clamp(state.ratings.fans + BALLON_DOR.reward.fans, 0, CAREER_FAME_MAX);
     state.ratings.condition = Math.max(state.ratings.condition, BALLON_DOR.reward.condition);
     state.ballonDors = (state.ballonDors ?? 0) + 1;
+    const repGain = round1(state.ratings.reputation - beforeRep);
+    const fanGain = round1(state.ratings.fans - beforeFans);
     result.reward = {
-      reputation: round1(state.ratings.reputation - beforeRep),
-      fans: round1(state.ratings.fans - beforeFans),
+      reputation: repGain,
+      fans: fanGain,
       condition: BALLON_DOR.reward.condition,
+      awarded: { ...BALLON_DOR.reward },
+      // True when the 4000 fame maximum cuts part of the award.
+      maxed: repGain < BALLON_DOR.reward.reputation || fanGain < BALLON_DOR.reward.fans,
     };
     addNews(state, {
       type: 'milestone', tag: "Ballon d'Or",
       title: `${state.pro.name} wins the Ballon d'Or`,
-      text: `The best player of the season is ${state.pro.name}. The award lands with ${state.pro.ovr} OVR, a ${round1(avg).toFixed(2)} average rating and ${contributions} goal contributions. Reputation +${result.reward.reputation}, fan love +${result.reward.fans}, condition ${BALLON_DOR.reward.condition}.`,
+      text: `The best player of the season is ${state.pro.name}. The award lands with ${state.pro.ovr} OVR, a ${round1(avg).toFixed(2)} average rating and ${contributions} goal contributions. Reputation +${result.reward.reputation}, fan love +${result.reward.fans}${result.reward.maxed ? ` (the award is worth +${BALLON_DOR.reward.reputation} / +${BALLON_DOR.reward.fans}, but the fame maximum was reached)` : ''}, condition ${BALLON_DOR.reward.condition}.`,
     });
   } else {
     addNews(state, {
@@ -947,7 +952,7 @@ export function startNextCareerSeason(state, chosenClubId = null) {
     state.pro.number = pickProNumber(chosenClubId, state.pro.position);
     state.pro.wage = offer.wage;
     moved = true;
-    state.ratings.fans = clamp(Math.max(120, state.ratings.fans * 0.4), 80, 600);
+    state.ratings.fans = clamp(Math.max(120, state.ratings.fans * 0.4), 80, CAREER_FAME_MAX);
     state.ratings.reputation = clamp(state.ratings.reputation + (newClub.prestige > CLUBS[currentClubId].prestige ? 40 : 10), 0, CAREER_FAME_MAX);
     addNews(state, {
       type: 'transfer', tag: 'Transfer Complete',

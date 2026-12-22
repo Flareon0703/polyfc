@@ -547,6 +547,8 @@ function simulateRestOfTournament(state) {
 function wcHeadline({ me, opp, gf, ga, outcome, stage, finish, pens, group }) {
   const score = `${gf}-${ga}`;
   const penTxt = pens ? ` (${pens.gf}-${pens.ga} on penalties)` : '';
+  // Exit lines put the opponent first, so the shootout score follows that order.
+  const penTxtExit = pens ? ` (${pens.ga}-${pens.gf} on penalties)` : '';
   if (finish === 'champion') {
     return {
       tag: 'World Champions',
@@ -571,7 +573,7 @@ function wcHeadline({ me, opp, gf, ga, outcome, stage, finish, pens, group }) {
   if (finish === 'sf') {
     return {
       tag: 'Semi-final exit',
-      title: `${opp.shortName} ${ga}-${gf} ${me.shortName}${penTxt}: so close to the final`,
+      title: `${opp.shortName} ${ga}-${gf} ${me.shortName}${penTxtExit}: so close to the final`,
       body: `A brave World Cup run ends in the semi-finals. ${opp.name} move on; ${me.shortName} go home with their heads high.`,
     };
   }
@@ -585,7 +587,7 @@ function wcHeadline({ me, opp, gf, ga, outcome, stage, finish, pens, group }) {
   if (finish === 'qf') {
     return {
       tag: 'Quarter-final exit',
-      title: `${opp.shortName} ${ga}-${gf} ${me.shortName}${penTxt}: the run ends here`,
+      title: `${opp.shortName} ${ga}-${gf} ${me.shortName}${penTxtExit}: the run ends here`,
       body: `${me.shortName} fall in the quarter-finals after a World Cup run to remember. ${opp.name} advance to the last four.`,
     };
   }

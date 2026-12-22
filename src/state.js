@@ -3,6 +3,7 @@
 import { NATIONS } from './data/nations.js';
 import { ATTRIBUTE_KEYS } from './data/players.js';
 import { WC_START_AP } from './engine/worldcup.js';
+import { FAME_MAX as CAREER_FAME_MAX } from './engine/national.js';
 
 export const SAVE_KEY = 'polyfc-save-v1';
 
@@ -10,7 +11,6 @@ const WC_GROUP_IDS = ['A', 'B', 'C', 'D'];
 const WC_STAGES = ['group', 'qf', 'sf', 'final', 'done'];
 const WC_ROLES = ['GK', 'DEF', 'MID', 'FWD'];
 const WC_RECORD_KEYS = ['played', 'won', 'drawn', 'lost', 'gf', 'ga'];
-const CAREER_FAME_MAX = 2000;
 const NAT_KINDS = ['worldcup', 'continental'];
 const NAT_STAGES = ['group', 'qf', 'sf', 'final', 'done'];
 const NAT_FINISHES = ['champion', 'runner-up', 'sf', 'qf', 'group'];
@@ -55,7 +55,7 @@ function isValidNationalTournament(t, nationId) {
 }
 
 // Repair and migrate a saved Player Career (0-100 reputation/fan love from
-// older saves becomes 0-2000; national team fields get safe defaults).
+// older saves becomes the 0-4000 scale; national team fields get safe defaults).
 function normalizeCareer(c) {
   if (!c || typeof c !== 'object') return null;
   if (!Array.isArray(c.fixtures) || !c.pro?.attrs || !c.ratings) return null;
@@ -85,7 +85,18 @@ function normalizeCareer(c) {
   nat.motm = Math.floor(clampNum(nat.motm, 0, 99999, 0));
   if (!Array.isArray(nat.history)) nat.history = [];
   nat.current = nat.current != null && isValidNationalTournament(nat.current, c.nationId) ? nat.current : null;
-  if (nat.lastCallup !== null && typeof nat.lastCallup !== 'object') nat.lastCallup = null;
+  const lc = nat.lastCallup;
+  const okCallup = !!lc && typeof lc === 'object'
+    && typeof lc.season === 'number' && Number.isFinite(lc.season) && lc.season >= 1
+    && typeof lc.year === 'number' && Number.isFinite(lc.year) && lc.year >= 1
+    && NAT_KINDS.includes(lc.kind)
+    && typeof lc.name === 'string' && typeof lc.shortName === 'string'
+    && typeof lc.calledUp === 'boolean';
+  if (okCallup) {
+    if (typeof lc.ovr !== 'number' || !Number.isFinite(lc.ovr)) lc.ovr = Math.round(clampNum(c.pro.ovr, 0, 99, 0));
+  } else {
+    nat.lastCallup = null;
+  }
   return c;
 }
 

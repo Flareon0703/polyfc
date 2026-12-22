@@ -1,6 +1,7 @@
 // Player Career checks: 48 nations, Ballon d'Or contender rules and rewards,
 // 4-year World Cup and continental cups 2 years later, call-ups at 82+ OVR,
-// national tournament play/sim, save validation and the 0-2000 fame migration.
+// national tournament play/sim, shootouts, save validation and the fame-scale
+// migration (old 0-100 saves become the 0-4000 scale).
 // Run: node tools/check-career-national.mjs
 
 import {
@@ -8,7 +9,9 @@ import {
   getNationContinent, nationsByContinent,
 } from '../src/data/nations.js';
 import { getTeam } from '../src/data/teams.js';
+import { CLUBS } from '../src/data/clubs.js';
 import { POSITIONS } from '../src/data/origins.js';
+import * as WC from '../src/engine/worldcup.js';
 import { buildNationSquad } from '../src/engine/worldcup.js';
 import * as W from '../src/engine/national.js';
 import * as C from '../src/engine/career.js';
@@ -62,7 +65,6 @@ for (const id of NATION_IDS) {
   eq(buildNationSquad(id).length, 10, `${id} builds a 10-player squad`);
   const sq = buildNationSquad(id);
   eq(new Set(sq.map((p) => p.id)).size, 10, `${id} squad ids unique`);
-  ok(NATION_IDS.filter((o) => o !== id).every((o) => NATIONS[id].name !== NATIONS[o].name || true), `${id} named`);
 }
 eq(new Set(NATION_IDS.map((id) => NATIONS[id].name)).size, 48, 'all 48 nation names are unique');
 eq(new Set(NATION_IDS.map((id) => NATIONS[id].code)).size, 48, 'all 48 nation codes are unique');
@@ -135,8 +137,8 @@ section('Career creation with a nation');
   ok(Array.isArray(g.national.history) && g.national.history.length === 0, 'new save history');
   const fallback = C.createCareerState({ ...NEW_CAREER, nationId: 'atlantis' });
   eq(fallback.nationId, 'england', 'unknown nation falls back to England');
-  eq(C.CAREER_FAME_MAX, 2000, 'career fame max is 2000');
-  eq(W.FAME_MAX, 2000, 'national fame max is 2000');
+  eq(C.CAREER_FAME_MAX, 4000, 'career fame max is 4000');
+  eq(W.FAME_MAX, 4000, 'national fame max is 4000');
   eq(C.BALLON_DOR.minOvr, 89, 'Ballon d Or needs 89+ OVR');
   eq(C.BALLON_DOR.reward.reputation, 500, 'Ballon d Or rep reward');
   eq(C.BALLON_DOR.reward.fans, 500, 'Ballon d Or fans reward');
@@ -247,13 +249,46 @@ function bdorCareer({ position = 'ST', nationId = 'england', ovr = 92, apps = 12
   ok(st.news.some((n) => n.tag === "Ballon d'Or" && n.title.includes('wins the Ballon')), 'news has the Ballon d Or win');
   eq(st.status, 'season-end', 'season ends after the vote');
   ok(Array.isArray(rev.offers), 'contract offers are still generated');
-  // Reward is capped at 2000.
-  const capped = bdorCareer({ ovr: 99, avg: 9.5, goals: 40, assists: 15, rep: 1900, fans: 1990 });
+  eq(b.reward.maxed, false, 'full reward is not marked maxed');
+  eq(b.reward.awarded.reputation, 500, 'full reward records the 500 award');
+  eq(b.reward.awarded.fans, 500, 'full reward records the 500 fan award');
+  // At the top of the 4000 scale the win still delivers what fits and says so.
+  const capped = bdorCareer({ ovr: 99, avg: 9.5, goals: 40, assists: 15, rep: 3600, fans: 3500 });
   const capRev = C.finishCareerSeason(capped);
   ok(capRev.ballonDor.won, 'capped case: won');
-  eq(capped.ratings.reputation, 2000, 'reputation clamps to 2000');
-  eq(capped.ratings.fans, 2000, 'fan love clamps to 2000');
-  ok(capRev.ballonDor.reward.reputation < 500, 'capped reward reports the real gain');
+  eq(capped.ratings.reputation, 4000, 'reputation clamps to 4000');
+  eq(capped.ratings.fans, 4000, 'fan love clamps to 4000');
+  eq(capRev.ballonDor.reward.reputation, 385, 'capped reward reports the real reputation gain');
+  eq(capRev.ballonDor.reward.fans, 485, 'capped reward reports the real fan gain');
+  eq(capRev.ballonDor.reward.awarded.reputation, 500, 'capped reward still records the 500 award');
+  eq(capRev.ballonDor.reward.awarded.fans, 500, 'capped reward still records the 500 fan award');
+  eq(capRev.ballonDor.reward.maxed, true, 'capped reward is marked maxed');
+  ok(capped.news.some((n) => n.tag === "Ballon d'Or" && n.text.includes('fame maximum')), 'capped win news explains the maximum');
+  // Even at 4000 / 4000 the card never reads +0.0 thanks to the maxed note.
+  const maxedOut = bdorCareer({ ovr: 99, avg: 9.5, goals: 40, assists: 15, rep: 3900, fans: 3990 });
+  const maxedRev = C.finishCareerSeason(maxedOut);
+  ok(maxedRev.ballonDor.won, 'maxed case: won');
+  eq(maxedOut.ratings.reputation, 4000, 'maxed case: reputation 4000');
+  eq(maxedOut.ratings.fans, 4000, 'maxed case: fan love 4000');
+  eq(maxedRev.ballonDor.reward.maxed, true, 'maxed case: marked maxed');
+  ok(maxedRev.ballonDor.reward.reputation > 0, 'maxed case: still reports the real reputation gain');
+  const maxedHtml = careerSeasonBody({ save: { ...defaultSave(), career: maxedOut }, ui: { tab: 'overview' } }, maxedOut.seasonReview);
+  ok(maxedHtml.includes('fame maximum'), 'maxed season review explains the 4000 maximum');
+}
+
+// Transfer fan love keeps the 4000 scale (it is no longer capped at 600).
+{
+  const st = bdorCareer({ ovr: 99, avg: 9.5, goals: 40, assists: 15, rep: 1800, fans: 1900, condition: 80 });
+  const rev = C.finishCareerSeason(st);
+  ok(rev.offers.length > 0, 'transfer case: offers exist');
+  const before = st.ratings.fans;
+  const target = rev.offers[0].clubId;
+  const bonus = CLUBS[target].prestige > CLUBS.redhaven.prestige ? 40 : 10;
+  eq(C.startNextCareerSeason(st, target), true, 'transfer case: move accepted');
+  eq(st.pro.clubId, target, 'transfer case: new club');
+  eq(st.ratings.fans, Math.round(Math.max(120, before * 0.4) * 10) / 10, 'transfer case: fan love is 40% of the old value');
+  ok(st.ratings.fans > 600, 'transfer case: fan love is not capped at 600');
+  eq(st.ratings.reputation, 1800 + 15 + 500 + bonus, 'transfer case: reputation keeps the award and the move bonus');
 }
 
 // Loss: contender but not rank 1 — no reward, no title.
@@ -298,6 +333,14 @@ section('Call-up threshold: 82+ OVR');
   eq(C.startNextCareerSeason(st, null), true, '81 OVR: next season starts freely');
   eq(st.season, 2, '81 OVR: season 2');
   eq(st.national.history.length, 0, '81 OVR: nothing archived');
+  // The "not called up" warning belongs to the season that just ended, not later ones.
+  st.status = 'season-end';
+  const staleHtml = nationTab(fakeApp(st, 'nation'), st);
+  ok(!staleHtml.includes('Not called up'), '81 OVR: no stale not-called-up warning in a later blank season');
+  clean(staleHtml, 'nation tab (later blank season)');
+  st.season = 1;
+  const freshHtml = nationTab(fakeApp(st, 'nation'), st);
+  ok(freshHtml.includes('Not called up for World Cup 2026'), '81 OVR: warning shows in the season that just ended');
 }
 {
   const st = C.createCareerState({ ...NEW_CAREER, nationId: 'ghana', seed: 1234 });
@@ -324,7 +367,7 @@ section('Call-up threshold: 82+ OVR');
   ok(t.fixtures.length >= 24, 'group fixtures created');
   eq(st.history.at(-1).calledUp, true, '82 OVR: history marks the call-up');
   eq(st.national.lastCallup?.calledUp, true, '82 OVR: last call-up true');
-  eq(rev.offers.length, rev.offers.length, 'offers still generated during duty');
+  ok(Array.isArray(st.transferOffers), '82 OVR: transfer offers list exists during duty');
 }
 {
   // Other continents get their own cups with exactly their 8 nations.
@@ -352,7 +395,7 @@ section('Call-up threshold: 82+ OVR');
     ok(Object.values(t.groups).every((g) => g.length === 4), `${cont}: groups of four`);
     ok(all.includes(nationId), `${cont}: user nation included`);
     ok(all.every((id) => NATIONS[id].continent === cont), `${cont}: every team is from ${cont}`);
-    eq(t.fixtures.length >= 12, true, `${cont}: group fixtures created`);
+    ok(t.fixtures.length >= 12, `${cont}: group fixtures created`);
   }
   // Two years later means the next season after the World Cup is a blank summer.
   const st = C.createCareerState({ ...NEW_CAREER, nationId: 'ghana', seed: 99 });
@@ -363,7 +406,6 @@ section('Call-up threshold: 82+ OVR');
 // ---------------------------------------------------------------------------
 section('Playing and simulating a national tournament');
 // ---------------------------------------------------------------------------
-let playedCareer = null;
 {
   const st = C.createCareerState({ ...NEW_CAREER, nationId: 'ghana', seed: 1234 });
   st.season = 1;
@@ -529,7 +571,39 @@ let playedCareer = null;
   eq(st.national.history.length, 2, 'second tournament archived');
   eq(st.national.history[0].name, 'Africa Cup of Nations', 'newest archive is the AFCON');
   eq(st.national.history[0].year, 2028, 'AFCON archived with year 2028');
-  playedCareer = st;
+
+  // Season 4: blank summer. Season 5: the next World Cup (2030, 4 years later).
+  st.pro.ovr = 90;
+  st.stats = { apps: 12, goals: 12, assists: 5, motm: 2, ratingSum: 12 * 7.5, wins: 7, draws: 2, losses: 3 };
+  st.rivalStats.season = { apps: 12, goals: 3, assists: 2, ratingSum: 12 * 6.8 };
+  const rev4 = C.finishCareerSeason(st);
+  eq(rev4.international, null, 'season 4 has no international tournament');
+  eq(C.startNextCareerSeason(st, null), true, 'season 5 starts freely');
+  eq(st.season, 5, 'season 5');
+  st.pro.ovr = 90;
+  st.stats = { apps: 12, goals: 12, assists: 5, motm: 2, ratingSum: 12 * 7.5, wins: 7, draws: 2, losses: 3 };
+  st.rivalStats.season = { apps: 12, goals: 3, assists: 2, ratingSum: 12 * 6.8 };
+  const rev5 = C.finishCareerSeason(st);
+  eq(rev5.international?.calledUp, true, 'season 5: called up again');
+  eq(rev5.international?.name, 'World Cup', 'season 5: second World Cup');
+  eq(rev5.international?.year, 2030, 'season 5: World Cup 2030');
+  const wc2 = st.national.current;
+  eq(wc2?.kind, 'worldcup', 'second World Cup kind');
+  eq(wc2?.year, 2030, 'second World Cup year');
+  eq(Object.values(wc2.groups).flat().length, 16, 'second World Cup has 16 teams');
+  eq(C.startNextCareerSeason(st, null), false, 'next season is blocked during the second World Cup');
+  guard = 0;
+  while (st.national.current?.status === 'active' && guard++ < 12) {
+    const res = W.simulateNationalMatch(st);
+    const r = res ? W.finalizeNationalRound(st, res) : null;
+    if (!r) break;
+  }
+  eq(st.national.current.status, 'done', 'second World Cup completes');
+  eq(C.startNextCareerSeason(st, null), true, 'season 6 starts after the second World Cup');
+  eq(st.season, 6, 'season 6');
+  eq(st.national.history.length, 3, 'third tournament archived');
+  eq(st.national.history[0].name, 'World Cup', 'newest archive is the second World Cup');
+  eq(st.national.history[0].year, 2030, 'newest archive year is 2030');
 }
 
 // ---------------------------------------------------------------------------
@@ -573,8 +647,8 @@ function clean(html, label) {
   ok(hubHtml.includes('In the running'), 'hub shows the contender status');
   ok(hubHtml.includes('data-tab="nation"'), 'hub has the Nation tab');
   ok(hubHtml.includes('Ghana'), 'hub shows the nation');
-  ok(hubHtml.includes(`width:${((st.ratings.fans / 2000) * 100).toFixed(1)}%`), 'fan love meter uses the 2000 scale');
-  ok(hubHtml.includes(`width:${((st.ratings.reputation / 2000) * 100).toFixed(1)}%`), 'reputation meter uses the 2000 scale');
+  ok(hubHtml.includes(`width:${((st.ratings.fans / W.FAME_MAX) * 100).toFixed(1)}%`), 'fan love meter uses the 4000 scale');
+  ok(hubHtml.includes(`width:${((st.ratings.reputation / W.FAME_MAX) * 100).toFixed(1)}%`), 'reputation meter uses the 4000 scale');
   for (const tab of ['squad', 'news', 'nation']) {
     clean(careerHub(fakeApp(st, tab)), `career hub (${tab})`);
   }
@@ -649,7 +723,154 @@ function clean(html, label) {
 }
 
 // ---------------------------------------------------------------------------
-section('Save validation and the 0-2000 fame migration');
+section('Knockout shootouts and penalty headlines');
+// ---------------------------------------------------------------------------
+{
+  const matchStats = { possession: [50, 50], shots: [8, 8], shotsOnTarget: [3, 3], passAccuracy: [80, 80], corners: [2, 2] };
+  // Ghana at 92 OVR, called up to the 2026 World Cup with seed 2.
+  const mkGhana = () => {
+    const st = C.createCareerState({ ...NEW_CAREER, nationId: 'ghana', seed: 2 });
+    st.season = 1;
+    st.pro.ovr = 92;
+    st.stats = { apps: 12, goals: 14, assists: 6, motm: 3, ratingSum: 12 * 7.6, wins: 8, draws: 2, losses: 2 };
+    st.rivalStats.season = { apps: 12, goals: 3, assists: 2, ratingSum: 12 * 6.8 };
+    C.finishCareerSeason(st);
+    return st;
+  };
+  // Win all three group matches 5-0 so the quarter-final draw is always reached.
+  const winGroup = (st) => {
+    const t = st.national.current;
+    for (let md = 0; md < 3; md++) {
+      const info = W.getNationalNextInfo(t);
+      eq(info.stage, 'group', 'shootout case: group match');
+      const r = W.finalizeNationalRound(st, {
+        fixtureId: info.fixture.id, gf: 5, ga: 0, simulated: false,
+        goalsFor: [{ minute: 10, playerId: 'pro', playerName: st.pro.name, assistId: null, assistName: null }],
+        goalsAgainst: [], stats: matchStats,
+        pro: { rating: 8.5, goals: 1, assists: 0, motm: true, minutesPlayed: 90 },
+      });
+      ok(!!r, 'shootout case: group win recorded');
+    }
+    eq(t.stage, 'qf', 'shootout case: through to the quarter-finals');
+    eq(t.status, 'active', 'shootout case: tournament still active');
+    const qfs = t.fixtures.filter((f) => f.stage === 'qf');
+    ok(qfs.length === 4 && qfs.every((f) => !f.played), 'shootout case: QF draw is set');
+  };
+
+  // 1. Live-shaped QF draw with an explicit 3-5 shootout loss.
+  {
+    const st = mkGhana();
+    const t = st.national.current;
+    winGroup(st);
+    const info = W.getNationalNextInfo(t);
+    const me = NATIONS[t.nationId];
+    const opp = NATIONS[info.oppId];
+    const qf = W.finalizeNationalRound(st, {
+      fixtureId: info.fixture.id, gf: 2, ga: 2, simulated: false, pens: { gf: 3, ga: 5 },
+      goalsFor: [], goalsAgainst: [], stats: matchStats,
+      pro: { rating: 7.4, goals: 1, assists: 0, motm: false, minutesPlayed: 90 },
+    });
+    ok(!!qf, 'QF shootout loss: result accepted');
+    eq(qf.outcome, 'L', 'QF shootout loss: outcome');
+    eq(qf.pens.gf, 3, 'QF shootout loss: user pens');
+    eq(qf.pens.ga, 5, 'QF shootout loss: opponent pens');
+    eq(qf.finish, 'qf', 'QF shootout loss: finish');
+    eq(t.status, 'done', 'QF shootout loss: tournament done');
+    eq(t.userFinish, 'qf', 'QF shootout loss: user finish');
+    eq(qf.headline.title, `${opp.shortName} 2-2 ${me.shortName} (5-3 on penalties): the run ends here`, 'QF shootout loss: exit headline keeps score and pens in the same order');
+    ok(!qf.headline.title.includes('(3-5 on penalties)'), 'QF shootout loss: headline does not flip the shootout score');
+    ok(t.news.some((n) => n.title === qf.headline.title), 'QF shootout loss: news uses the same headline');
+    const qfFixture = t.fixtures.find((f) => f.id === info.fixture.id);
+    ok(qfFixture.played && qfFixture.penH != null && qfFixture.penA != null, 'QF shootout loss: shootout stored on the fixture');
+    eq(qfFixture.penH, qfFixture.home === t.nationId ? 3 : 5, 'QF shootout loss: home pens stored from the user view');
+    eq(qfFixture.penA, qfFixture.away === t.nationId ? 3 : 5, 'QF shootout loss: away pens stored from the user view');
+    const html = nationalReviewBody(fakeApp(st, 'nation'), qf);
+    clean(html, 'QF shootout review');
+    ok(html.includes('on penalties'), 'QF shootout review: shows the shootout line');
+    ok(html.includes('the run ends here'), 'QF shootout review: shows the exit headline');
+    clean(nationTab(fakeApp(st, 'nation'), st), 'nation tab (shootout exit)');
+  }
+
+  // 2. A live-shaped knockout draw with no pens field runs its own shootout.
+  {
+    const st = mkGhana();
+    const t = st.national.current;
+    winGroup(st);
+    const info = W.getNationalNextInfo(t);
+    const qf = W.finalizeNationalRound(st, { fixtureId: info.fixture.id, gf: 1, ga: 1, simulated: false, goalsFor: [], goalsAgainst: [], stats: matchStats });
+    ok(!!qf, 'auto shootout: accepted');
+    ok(!!qf.pens && qf.pens.gf !== qf.pens.ga, 'auto shootout: pens are decided');
+    eq(qf.outcome, qf.pens.gf > qf.pens.ga ? 'W' : 'L', 'auto shootout: outcome follows the pens');
+    eq(qf.pens.gf, 5, 'auto shootout: user pens recorded');
+    if (qf.outcome === 'W') eq(t.stage, 'sf', 'auto shootout: win moves to the semi-finals');
+    else {
+      eq(qf.finish, 'qf', 'auto shootout: loss ends the run');
+      eq(t.status, 'done', 'auto shootout: done');
+    }
+  }
+
+  // 3. Win the whole World Cup on penalties: QF, SF and final all 1-1 (5-4 pens).
+  {
+    const st = mkGhana();
+    const t = st.national.current;
+    winGroup(st);
+    for (const stage of ['qf', 'sf', 'final']) {
+      const info = W.getNationalNextInfo(t);
+      eq(info.stage, stage, `pens champion: next stage is ${stage}`);
+      const me = NATIONS[t.nationId];
+      const opp = NATIONS[info.oppId];
+      const r = W.finalizeNationalRound(st, {
+        fixtureId: info.fixture.id, gf: 1, ga: 1, simulated: false, pens: { gf: 5, ga: 4 },
+        goalsFor: [], goalsAgainst: [], stats: matchStats,
+        pro: { rating: 7.8, goals: 0, assists: 0, motm: false, minutesPlayed: 90 },
+      });
+      ok(!!r, `pens champion: ${stage} accepted`);
+      eq(r.outcome, 'W', `pens champion: ${stage} won on pens`);
+      if (stage === 'qf') eq(r.headline.title, `${me.shortName} 1-1 ${opp.shortName} (5-4 on penalties): into the semi-finals!`, 'pens champion: QF headline');
+      if (stage === 'sf') eq(r.headline.title, `${me.shortName} 1-1 ${opp.shortName} (5-4 on penalties): into the final!`, 'pens champion: SF headline');
+      if (stage === 'final') {
+        eq(r.finish, 'champion', 'pens champion: champion finish');
+        eq(t.champion, t.nationId, 'pens champion: user nation is champion');
+        ok(r.headline.title.includes('win the World Cup!'), 'pens champion: winners headline');
+        ok(r.headline.body.includes('(5-4 on penalties)'), 'pens champion: final body has the shootout order and score');
+        ok(!r.headline.body.includes('(4-5 on penalties)'), 'pens champion: final body does not flip the shootout score');
+      }
+    }
+    eq(t.status, 'done', 'pens champion: tournament done');
+    eq(t.userFinish, 'champion', 'pens champion: user finish champion');
+    const sum = W.summarizeNationalTournament(t);
+    eq(sum.finish, 'champion', 'pens champion: summary finish');
+    eq(sum.championName, NATIONS[t.nationId].name, 'pens champion: summary champion');
+    ok(t.record.won >= 6, 'pens champion: all matches won');
+  }
+
+  // 4. World Cup mode has the same penalty-exit headline order.
+  {
+    const wc = WC.createWorldCupState({ nationId: 'ghana', seed: 2 });
+    for (let md = 0; md < 3; md++) {
+      const info = WC.getWorldCupNextInfo(wc);
+      eq(info.stage, 'group', 'WC shootout: group match');
+      const r = WC.finalizeWorldCupRound(wc, {
+        fixtureId: info.fixture.id, gf: 5, ga: 0, simulated: false,
+        goalsFor: [{ minute: 10, playerId: 'wc-p', playerName: 'Pro', assistId: null, assistName: null }],
+        goalsAgainst: [], stats: matchStats,
+      });
+      ok(!!r, 'WC shootout: group win recorded');
+    }
+    eq(wc.stage, 'qf', 'WC shootout: through to the QF');
+    const info = WC.getWorldCupNextInfo(wc);
+    const me = NATIONS[wc.nationId];
+    const opp = NATIONS[info.oppId];
+    const qf = WC.finalizeWorldCupRound(wc, { fixtureId: info.fixture.id, gf: 2, ga: 2, simulated: false, pens: { gf: 3, ga: 5 }, goalsFor: [], goalsAgainst: [], stats: matchStats });
+    ok(!!qf, 'WC shootout: QF loss accepted');
+    eq(qf.outcome, 'L', 'WC shootout: outcome');
+    eq(qf.headline.title, `${opp.shortName} 2-2 ${me.shortName} (5-3 on penalties): the run ends here`, 'WC shootout: exit headline keeps score and pens in the same order');
+    eq(wc.userFinish, 'qf', 'WC shootout: finish qf');
+  }
+}
+
+// ---------------------------------------------------------------------------
+section('Save validation and the 0-4000 fame migration');
 // ---------------------------------------------------------------------------
 {
   const store = new Map();
@@ -713,7 +934,7 @@ section('Save validation and the 0-2000 fame migration');
   wild.ballonDors = 3.7;
   globalThis.localStorage.setItem(S.SAVE_KEY, JSON.stringify({ version: 1, career: wild }));
   const fixed = S.loadSave().career;
-  eq(fixed.ratings.reputation, 2000, 'reputation clamps to 2000');
+  eq(fixed.ratings.reputation, 4000, 'reputation clamps to 4000');
   eq(fixed.ratings.fans, 0, 'fan love clamps to 0');
   eq(fixed.ratings.condition, 35, 'condition clamps to 35');
   eq(fixed.ratings.morale, 100, 'morale clamps to 100');
@@ -757,6 +978,45 @@ section('Save validation and the 0-2000 fame migration');
     eq(out.national.current, null, `corrupt tournament dropped: ${label}`);
     eq(out.nationId, 'ghana', `career still loads: ${label}`);
     ok(Array.isArray(out.fixtures) && out.fixtures.length > 0, `fixtures survive: ${label}`);
+  }
+
+  // lastCallup is validated: broken objects are dropped, real ones are kept.
+  const callupBase = JSON.parse(JSON.stringify(valid));
+  const badCallups = [
+    ['missing fields', { junk: true }],
+    ['bad kind', { season: 1, year: 2026, kind: 'olympics', name: 'World Cup', shortName: 'World Cup', calledUp: false, ovr: 81 }],
+    ['missing calledUp', { season: 1, year: 2026, kind: 'worldcup', name: 'World Cup', shortName: 'World Cup', ovr: 81 }],
+    ['string season', { season: '1', year: 2026, kind: 'worldcup', name: 'World Cup', shortName: 'World Cup', calledUp: false, ovr: 81 }],
+    ['year zero', { season: 1, year: 0, kind: 'worldcup', name: 'World Cup', shortName: 'World Cup', calledUp: true, ovr: 81 }],
+    ['not an object', 'World Cup'],
+  ];
+  for (const [label, bad] of badCallups) {
+    const c = JSON.parse(JSON.stringify(callupBase));
+    c.national.lastCallup = bad;
+    globalThis.localStorage.setItem(S.SAVE_KEY, JSON.stringify({ version: 1, career: c }));
+    const out = S.loadSave().career;
+    eq(out.national.lastCallup, null, `corrupt lastCallup dropped: ${label}`);
+    const html = nationTab(fakeApp(out, 'nation'), out);
+    ok(!/undefined/.test(html), `corrupt lastCallup renders clean: ${label}`);
+  }
+  const goodCallup = { season: 1, year: 2026, kind: 'worldcup', name: 'World Cup', shortName: 'World Cup', calledUp: false, ovr: 81 };
+  {
+    const c = JSON.parse(JSON.stringify(callupBase));
+    c.national.lastCallup = goodCallup;
+    globalThis.localStorage.setItem(S.SAVE_KEY, JSON.stringify({ version: 1, career: c }));
+    const out = S.loadSave().career;
+    eq(out.national.lastCallup?.name, 'World Cup', 'valid lastCallup is kept');
+    eq(out.national.lastCallup?.ovr, 81, 'valid lastCallup keeps the OVR');
+    eq(out.national.lastCallup?.calledUp, false, 'valid lastCallup keeps the flag');
+  }
+  {
+    // A valid lastCallup with no OVR gets the pro OVR as a safe default.
+    const c = JSON.parse(JSON.stringify(callupBase));
+    delete goodCallup.ovr;
+    c.national.lastCallup = { ...goodCallup };
+    globalThis.localStorage.setItem(S.SAVE_KEY, JSON.stringify({ version: 1, career: c }));
+    const out = S.loadSave().career;
+    eq(out.national.lastCallup?.ovr, out.pro.ovr, 'lastCallup OVR falls back to the pro OVR');
   }
 
   // A finished tournament also survives.
