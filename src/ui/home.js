@@ -3,6 +3,7 @@
 import { CLUBS, CLUB_IDS, CLUB_LIST, getRivalryBetween, prestigeStars } from '../data/clubs.js';
 import { PLAYSTYLES, STYLE_ORDER, styleEdge } from '../data/playstyles.js';
 import { DIFFICULTIES } from '../data/origins.js';
+import { NATIONS } from '../data/nations.js';
 import { GAMEPLAY_PRESETS, PRESET_ORDER } from '../data/gameplay.js';
 import { computeTable } from '../engine/league.js';
 import {
@@ -15,6 +16,7 @@ export function homeScreen(app) {
   const { save } = app;
   const mgr = save.manager && save.manager.status !== 'sacked' ? save.manager : null;
   const car = save.career;
+  const wc = save.worldCup && NATIONS[save.worldCup.nationId] ? save.worldCup : null;
 
   const continueBtns = [];
   if (mgr) {
@@ -24,6 +26,11 @@ export function homeScreen(app) {
   if (car) {
     const club = CLUBS[car.pro.clubId];
     continueBtns.push(`<button class="btn ${mgr ? 'btn-ghost' : 'btn-lime'}" data-action="open-career">${icon('play', 16)} Continue Career · ${esc(car.pro.name)} <span class="btn-sub">S${car.season} · ${esc(club.code)}</span></button>`);
+  }
+  if (wc) {
+    const wn = NATIONS[wc.nationId];
+    const wcSub = wc.status === 'done' ? (wc.userFinish === 'champion' ? 'Champions' : 'Review') : `Group ${wc.userGroup} · MD${wc.round}`;
+    continueBtns.push(`<button class="btn ${mgr || car ? 'btn-ghost' : 'btn-lime'}" data-action="open-worldcup">${icon('trophy', 16)} ${wc.status === 'done' ? 'World Cup' : `Continue World Cup · ${esc(wn.shortName)}`} <span class="btn-sub">${esc(wcSub)}</span></button>`);
   }
 
   const mgrCard = mgr
@@ -41,16 +48,27 @@ export function homeScreen(app) {
       </div>`
     : `<button class="btn btn-lime btn-block" data-action="new-career">${icon('shirt', 16)} Create your pro</button>`;
 
+  const wcSub = wc
+    ? (wc.status === 'done' ? (wc.userFinish === 'champion' ? 'Champions' : 'Review') : `Group ${wc.userGroup} · MD${wc.round}`)
+    : '';
+  const wcCard = wc
+    ? `<div class="mode-cta-row">
+        <button class="btn btn-lime btn-block" data-action="open-worldcup">${icon('play', 16)} Continue <span class="btn-sub">${esc(NATIONS[wc.nationId].shortName)} · ${esc(wcSub)}</span></button>
+        <button class="btn btn-ghost btn-sm" data-action="new-worldcup" title="Start a new World Cup">${icon('refresh', 15)} New</button>
+      </div>`
+    : `<button class="btn btn-lime btn-block" data-action="new-worldcup">${icon('trophy', 16)} Enter the World Cup</button>`;
+
   return `<div class="home">
     <section class="home-hero">
       <div class="kicker"><span class="dot"></span> The Poly League · 7-a-side football</div>
       <h1>Seven-a-side.<br><em>Full drama.</em></h1>
-      <p class="lede">Low-poly football with a soul. Take the dugout, live a wonderkid's story, or just kick off. Real tactics, manager ratings, playstyles and four fierce rivalries.</p>
+      <p class="lede">Low-poly football with a soul. Take the dugout, live a wonderkid's story, lead a nation to the World Cup, or just kick off. Real tactics, manager ratings, playstyles and four fierce rivalries.</p>
       <div class="hero-actions">
         ${continueBtns.length ? continueBtns.join('') : `<button class="btn btn-lime" data-action="new-manager">${icon('whistle', 16)} Start your story</button><button class="btn btn-ghost" data-action="go-freeplay">${icon('ball', 16)} Quick freeplay</button>`}
       </div>
       <div class="hero-stats">
         <div><b>8</b><span>clubs</span></div>
+        <div><b>16</b><span>nations</span></div>
         <div><b>6</b><span>playstyles</span></div>
         <div><b>4</b><span>rivalries</span></div>
         <div><b>14</b><span>rounds</span></div>
@@ -78,10 +96,23 @@ export function homeScreen(app) {
         <ul class="mode-list">
           <li>${icon('check', 14)} Four origins with full backstories</li>
           <li>${icon('check', 14)} A personal rival who never stops scoring</li>
-          <li>${icon('check', 14)} Skill points, traits & playstyle mastery</li>
+          <li>${icon('check', 14)} Attribute points, traits & playstyle mastery</li>
           <li>${icon('check', 14)} Story decisions, milestones & transfer offers</li>
         </ul>
         <div class="mode-cta">${carCard}</div>
+      </article>
+
+      <article class="mode-card mode-worldcup" style="--mc:#FFC24A">
+        <div class="mode-top"><span class="mode-ico">${icon('trophy', 24)}</span><span class="mode-kicker">World Cup</span></div>
+        <h3>Sixteen nations.<br>One trophy.</h3>
+        <p>Pick your country and lead them through the group stage, the quarter-finals, the semi-finals and the final. Play or simulate every match and build a stronger squad as you go.</p>
+        <ul class="mode-list">
+          <li>${icon('check', 14)} 16 national teams in four seeded groups</li>
+          <li>${icon('check', 14)} Group stage, quarter-finals, semi-finals and final</li>
+          <li>${icon('check', 14)} Earn attribute points and upgrade your players</li>
+          <li>${icon('check', 14)} Penalty shootouts and a full knockout bracket</li>
+        </ul>
+        <div class="mode-cta">${wcCard}</div>
       </article>
 
       <article class="mode-card mode-freeplay" style="--mc:#68D8FF">

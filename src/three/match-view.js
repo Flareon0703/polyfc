@@ -4,7 +4,7 @@
 import * as THREE from '../../vendor/three.module.js';
 import { createStadium } from './stadium.js';
 import { createPlayerModel } from './player-model.js';
-import { CLUBS } from '../data/clubs.js';
+import { getTeam } from '../data/teams.js';
 import { FIELD } from '../engine/match-helpers.js';
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -95,7 +95,7 @@ export class MatchView {
       lookX: 0.55,
       // Keep the own goal line near the bottom of the screen instead of
       // retreating far behind the net when the ball is deep.
-      minZ: -FIELD.halfL - 11,
+      minZ: -FIELD.halfL - 8,
     };
   }
 
@@ -115,8 +115,8 @@ export class MatchView {
       this.scene.remove(this.stadium.group);
       this.stadium.dispose();
     }
-    const club = CLUBS[clubId] ?? CLUBS.kingsmoor;
-    const rival = CLUBS[club.rival] ?? CLUBS.redhaven;
+    const club = getTeam(clubId) ?? getTeam('kingsmoor');
+    const rival = getTeam(club.rival) ?? getTeam('redhaven');
     this.stadium = createStadium({ homeClub: club, awayClub: rival });
     this.scene.add(this.stadium.group);
     this.stadiumKey = key;
@@ -159,7 +159,7 @@ export class MatchView {
     // Players
     let seed = Math.floor(Math.random() * 7);
     for (const p of engine.players) {
-      const club = CLUBS[p.team.clubId] ?? CLUBS.kingsmoor;
+      const club = getTeam(p.team.clubId) ?? getTeam('kingsmoor');
       const model = createPlayerModel({
         kit: kitFor(club, p.isGK),
         number: p.number,

@@ -5,6 +5,7 @@ import { Sfx } from './audio.js';
 import { MatchView } from './three/match-view.js';
 import { MatchEngine } from './engine/match.js';
 import { CLUBS, CLUB_IDS, getRivalryBetween } from './data/clubs.js';
+import { NATIONS } from './data/nations.js';
 import { PLAYSTYLES, getStyleEngine, styleName } from './data/playstyles.js';
 import { DIFFICULTIES, ORIGINS, POSITIONS } from './data/origins.js';
 import { GAMEPLAY_PRESETS, getPreset } from './data/gameplay.js';
@@ -17,6 +18,9 @@ import {
   createCareerState, getCareerMatchSetup, simulateCareerMatch, finalizeCareerRound, resolveCareerDecision,
   upgradeProAttribute, startNextCareerSeason,
 } from './engine/career.js';
+import {
+  createWorldCupState, getWorldCupMatchSetup, simulateWorldCupMatch, finalizeWorldCupRound, upgradeSquadAttribute,
+} from './engine/worldcup.js';
 import { homeScreen, freeplaySetupScreen, freeplayState } from './ui/home.js';
 import {
   managerSetupScreen, managerHub, managerReviewBody, managerSeasonBody, managerPlayerModal,
@@ -24,6 +28,9 @@ import {
 import {
   careerSetupScreen, careerHub, careerReviewBody, careerSeasonBody, careerDecisionBody, randomProName,
 } from './ui/career.js';
+import {
+  worldcupSetupScreen, worldcupHub, worldcupReviewBody, worldcupPlayerModal,
+} from './ui/worldcup.js';
 import {
   mountHud, syncStatic, updateHud, addCommentary, showBanner, refreshHudSound, pauseModalBody,
   halftimeModalBody, freeplayResultBody,
@@ -44,6 +51,7 @@ const app = {
     mgrReplace: false,
     careerDraft: { name: '', position: 'ST', originId: 'dockyard', styleId: ORIGINS.dockyard.recommendedStyle, clubId: 'redhaven' },
     carReplace: false,
+    wcNationId: 'england',
     freeplayResult: null,
   },
   match: null,
@@ -55,7 +63,7 @@ const app = {
   _bannerTimer: null,
 };
 
-const CLOSABLE = new Set(['manager-player', 'style-confirm', 'manager-season', 'career-season']);
+const CLOSABLE = new Set(['manager-player', 'style-confirm', 'manager-season', 'career-season', 'worldcup-player']);
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -98,6 +106,14 @@ function baseTeam(clubId, styleId, players) {
   };
 }
 
+function baseNationTeam(nationId, players) {
+  const nation = NATIONS[nationId];
+  return {
+    clubId: nationId, name: nation.name, code: nation.code, shortName: nation.shortName,
+    styleId: nation.playstyle, style: getStyleEngine(nation.playstyle), players,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Screen rendering
 // ---------------------------------------------------------------------------
@@ -111,6 +127,8 @@ function showcaseClub() {
     case 'manager': return s.manager?.clubId ?? 'kingsmoor';
     case 'career-setup': return ui.careerDraft.clubId;
     case 'career': return s.career?.pro?.clubId ?? 'kingsmoor';
+    case 'worldcup-setup': return NATIONS[ui.wcNationId] ? ui.wcNationId : 'england';
+    case 'worldcup': return s.worldCup?.nationId ?? 'england';
     default: return s.manager?.status === 'active' || s.manager?.status === 'season-end' ? s.manager.clubId : 'kingsmoor';
   }
 }
@@ -137,6 +155,8 @@ function screenHtml() {
     case 'manager': return app.save.manager ? managerHub(app) : homeScreen(app);
     case 'career-setup': return careerSetupScreen(app);
     case 'career': return app.save.career ? careerHub(app) : homeScreen(app);
+    case 'worldcup-setup': return worldcupSetupScreen(app);
+    case 'worldcup': return app.save.worldCup ? worldcupHub(app) : worldcupSetupScreen(app);
     default: return homeScreen(app);
   }
 }
@@ -182,6 +202,8 @@ function modalHtml() {
     case 'career-review': body = careerReviewBody(app, md.review); break;
     case 'career-decision': body = careerDecisionBody(app, md.pending, md.outcome); break;
     case 'career-season': body = careerSeasonBody(app, md.review); break;
+    case 'worldcup-review': body = worldcupReviewBody(app, md.review); break;
+    case 'worldcup-player': body = worldcupPlayerModal(app, md.playerId); break;
     case 'pause': body = pauseModalBody(app); break;
     case 'halftime': body = halftimeModalBody(app); break;
     case 'freeplay-result': body = freeplayResultBody(app, app.ui.freeplayResult); break;
@@ -355,6 +377,28 @@ function startCareerLive() {
   });
 }
 
+function startWorldCupLive() {
+  const st = app.save.worldCup;
+  if (!st || st.status !== 'active') return;
+  const setup = getWorldCupMatchSetup(st);
+  if (!setup) return;
+  const info = setup.info;
+  launchMatch({
+    mode: 'worldcup',
+    userTeam: baseNationTeam(st.nationId, setup.userLineup),
+    oppTeam: baseNationTeam(info.oppId, setup.oppLineup),
+    minutes: app.save.settings.matchMinutes ?? 4,
+    difficultyId: 'pro',
+    preset: 'authentic',
+    userControl: 'team',
+    userIsHome: info.isHome,
+    rivalryName: null,
+    seed: ((st.seed * 13 + st.record.played * 97 + 11) >>> 0),
+    label: `World Cup · ${info.roundLabel} · ${info.label} · Authentic`,
+    meta: { fixtureId: info.fixture.id, worldcup: true },
+  });
+}
+
 function extractLiveResult(m) {
   const eng = m.engine;
   const goalsFor = [];
@@ -425,6 +469,17 @@ function finalizeLive() {
     return;
   }
 
+  if (m.mode === 'worldcup') {
+    const st = app.save.worldCup;
+    const rev = st ? finalizeWorldCupRound(st, base) : null;
+    persist();
+    leaveMatch('worldcup');
+    app.ui.tab = 'overview';
+    if (rev) openModal({ type: 'worldcup-review', review: rev });
+    render();
+    return;
+  }
+
   // Freeplay
   const motmP = eng.getMotm();
   const userClub = CLUBS[m.userClub.id];
@@ -475,6 +530,16 @@ function forfeitMatch() {
     if (rev) openModal({ type: 'career-review', review: rev });
     app.sfx.whistle(true);
     render();
+  } else if (m.mode === 'worldcup' && app.save.worldCup?.status === 'active') {
+    const st = app.save.worldCup;
+    const res = simulateWorldCupMatch(st);
+    const rev = res ? finalizeWorldCupRound(st, res) : null;
+    persist();
+    leaveMatch('worldcup');
+    app.ui.tab = 'overview';
+    if (rev) openModal({ type: 'worldcup-review', review: rev });
+    app.sfx.whistle(true);
+    render();
   } else {
     leaveMatch('freeplay-setup');
     app.sfx.back();
@@ -509,7 +574,9 @@ function processEvents(evs) {
     switch (ev.type) {
       case 'kickoff': {
         if (ev.opening) {
-          const venue = CLUBS[m.isHome ? m.userClub.id : m.oppClub.id].stadium;
+          const venue = m.mode === 'worldcup'
+            ? 'World Cup Stadium'
+            : CLUBS[m.isHome ? m.userClub.id : m.oppClub.id].stadium;
           showBanner(app, 'KICK-OFF', 'kick', 1300, `${userS} vs ${oppS} · ${venue} · ${m.preset?.name ?? 'Authentic'}`);
           addCommentary(app, `${userS} vs ${oppS} — we are under way at ${venue}.`, 'info');
           m.lastCmAt = now;
@@ -948,6 +1015,59 @@ function handleAction(action, el, e) {
       } else app.sfx.back();
       break;
     }
+
+    // ---- World Cup --------------------------------------------------------
+    case 'open-worldcup':
+      if (!save.worldCup) { ui.screen = 'worldcup-setup'; ui.modal = null; app.sfx.click(); render(); break; }
+      ui.screen = 'worldcup'; ui.tab = 'overview'; ui.modal = null; save.lastMode = 'worldcup'; persist(); app.sfx.confirm(); render();
+      break;
+    case 'new-worldcup':
+      ui.wcNationId = save.worldCup && NATIONS[save.worldCup.nationId] ? save.worldCup.nationId : 'england';
+      ui.screen = 'worldcup-setup'; ui.modal = null; app.sfx.click(); render();
+      break;
+    case 'wc-nation':
+      if (NATIONS[el.dataset.id]) { ui.wcNationId = el.dataset.id; app.sfx.click(); render(); }
+      break;
+    case 'start-worldcup': {
+      const nationId = NATIONS[ui.wcNationId] ? ui.wcNationId : 'england';
+      const st = createWorldCupState({ nationId, seed: (Date.now() % 90000) + 31 });
+      if (!st) { showToast('Pick a nation first.', false); break; }
+      save.worldCup = st; save.lastMode = 'worldcup'; persist();
+      ui.screen = 'worldcup'; ui.tab = 'overview'; ui.modal = null; app.sfx.confirm(); render();
+      break;
+    }
+    case 'wc-tab':
+      ui.tab = el.dataset.tab || 'overview'; app.sfx.click(); render();
+      break;
+    case 'wc-play':
+      app.sfx.confirm(); startWorldCupLive();
+      break;
+    case 'wc-sim': {
+      const st = save.worldCup;
+      if (!st || st.status !== 'active') break;
+      const res = simulateWorldCupMatch(st);
+      const rev = res ? finalizeWorldCupRound(st, res) : null;
+      if (rev) {
+        persist(); ui.tab = 'overview';
+        openModal({ type: 'worldcup-review', review: rev });
+        app.sfx.whistle(false); render();
+      }
+      break;
+    }
+    case 'wc-player':
+      openModal({ type: 'worldcup-player', playerId: el.dataset.id }); app.sfx.click(); render();
+      break;
+    case 'wc-upgrade': {
+      const st = save.worldCup; if (!st) break;
+      const r = upgradeSquadAttribute(st, el.dataset.id, el.dataset.key);
+      if (r.ok) { persist(); app.sfx.confirm(); showToast(r.msg, true); } else { app.sfx.back(); showToast(r.msg, false); }
+      render();
+      break;
+    }
+    case 'wc-new':
+      ui.wcNationId = save.worldCup && NATIONS[save.worldCup.nationId] ? save.worldCup.nationId : 'england';
+      ui.screen = 'worldcup-setup'; ui.modal = null; app.sfx.click(); render();
+      break;
 
     // ---- Freeplay ---------------------------------------------------------
     case 'go-freeplay':

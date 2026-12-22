@@ -1,6 +1,7 @@
 // Shared UI building blocks: SVG icons, club crests, meters and small widgets.
 
 import { CLUBS, RIVALRY_LIST, prestigeStars } from '../data/clubs.js';
+import { TEAMS } from '../data/teams.js';
 import { PLAYSTYLES } from '../data/playstyles.js';
 
 export function esc(v) {
@@ -61,6 +62,7 @@ const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
   tv: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 21h8M12 18v3M8 3l4 3 4-3"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.2 3.2 3.2 14.8 0 18M12 3c-3.2 3.2-3.2 14.8 0 18"/>',
 };
 
 export function icon(name, size = 20, cls = '') {
@@ -80,12 +82,19 @@ const CREST_GLYPHS = {
   leaf: '<path d="M5 19C5 9 11 5 20 5c0 9-5 14-13 14M5 19l9-9"/>',
   wave: '<path d="M3 9c2.5-3 5-3 7.5 0S16 12 21 9M3 14c2.5-3 5-3 7.5 0s5.5 3 10.5 0M3 19c2.5-3 5-3 7.5 0s5.5 3 10.5 0"/>',
   bolt: '<path d="M13 3 6 13h5l-1 8 8-11h-5l1-7Z"/>',
+  cross: '<path d="M12 4v16M6 9h12"/>',
+  star: '<path d="M12 3l2.6 5.4 5.9.8-4.3 4.2 1 5.9L12 16.5 6.8 19.3l1-5.9L3.5 9.2l5.9-.8L12 3Z"/>',
+  globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 3.2 3 13.8 0 17M12 3.5c-3 3.2-3 13.8 0 17"/>',
+  flame: '<path d="M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2.2-4.8C9.6 10 11 8 12 3Z"/>',
+  moon: '<path d="M15.5 4a8.5 8.5 0 1 0 4.3 14.6A7 7 0 0 1 15.5 4Z"/>',
+  shield: '<path d="M12 3l7 3v6c0 4.2-3 7-7 9-4-2-7-4.8-7-9V6l7-3Z"/>',
+  eagle: '<path d="M3 8l6 2 3-4 3 4 6-2-2 5-4 1-3 4-3-4-4-1-2-5Z"/>',
 };
 
 let crestSeq = 0;
 
 export function crest(clubId, size = 48, cls = '') {
-  const c = CLUBS[clubId];
+  const c = TEAMS[clubId];
   if (!c) return '';
   const id = `crest-clip-${++crestSeq}`;
   const { primary, secondary, accent } = c.colors;
@@ -108,6 +117,9 @@ export function crest(clubId, size = 48, cls = '') {
       break;
     case 'pinstripes':
       pattern = `<rect x="13" y="0" width="2.4" height="74" fill="${secondary}"/><rect x="23" y="0" width="2.4" height="74" fill="${secondary}"/><rect x="37" y="0" width="2.4" height="74" fill="${secondary}"/><rect x="47" y="0" width="2.4" height="74" fill="${secondary}"/>`;
+      break;
+    case 'cross':
+      pattern = `<rect x="27" y="0" width="10" height="74" fill="${secondary}"/><rect x="0" y="26" width="64" height="10" fill="${secondary}"/>`;
       break;
     default:
       pattern = '';

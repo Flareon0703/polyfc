@@ -308,7 +308,7 @@ function carOverview(app, state) {
     <div class="panel-head"><h2>${icon('target', 18)} Season target</h2><span class="panel-hint">${state.stats.apps} of ${CAREER_ROUNDS} matches played</span></div>
     <div class="target-row"><div class="target-label"><span>Goal contributions</span><b>${contrib} / ${target.contributions}</b></div>${bar(contribPct, { tone: 'lime' })}</div>
     <div class="target-row"><div class="target-label"><span>Average rating</span><b>${avg.toFixed(2)} / ${target.rating.toFixed(1)}</b></div>${bar(ratingPct, { tone: 'cyan' })}</div>
-    <p class="target-note">${contrib >= target.contributions && avg >= target.rating && state.stats.apps > 0 ? `${icon('check', 13)} Target met — keep it going to raise your potential.` : 'Meet both targets at the end of the season for bonus skill points, reputation and fan love.'}</p>
+    <p class="target-note">${contrib >= target.contributions && avg >= target.rating && state.stats.apps > 0 ? `${icon('check', 13)} Target met — keep it going to raise your potential.` : 'Meet both targets at the end of the season for bonus attribute points, reputation and fan love.'}</p>
     ${last ? `<div class="last-result">
       <div class="lr-head"><span class="tag ${last.outcome === 'W' ? 'win' : last.outcome === 'D' ? 'draw' : 'loss'}">${last.simulated ? 'Simulated' : 'Live'} · Matchday ${last.round}</span><b>${last.pro.rating.toFixed(1)} rating</b></div>
       <h4>${esc(last.headline.title)}</h4>
@@ -316,7 +316,7 @@ function carOverview(app, state) {
       <div class="delta-chips">
         <span class="delta-chip ${last.deltas.reputation > 0 ? 'up' : last.deltas.reputation < 0 ? 'down' : ''}">Rep ${last.deltas.reputation > 0 ? '+' : ''}${last.deltas.reputation.toFixed(1)}</span>
         <span class="delta-chip ${last.deltas.fans > 0 ? 'up' : last.deltas.fans < 0 ? 'down' : ''}">Fans ${last.deltas.fans > 0 ? '+' : ''}${last.deltas.fans.toFixed(1)}</span>
-        <span class="delta-chip up">+${last.deltas.sp} SP</span>
+        <span class="delta-chip up">+${last.deltas.sp} AP</span>
         <span class="delta-chip up">+${last.deltas.styleXP} style XP</span>
       </div>
       ${last.rivalLine?.isRivalMatch ? `<p class="rival-line">${icon('swords', 13)} ${esc(last.rivalLine.text)}</p>` : ''}
@@ -324,7 +324,7 @@ function carOverview(app, state) {
   </section>`;
 
   const devCard = `<section class="panel">
-    <div class="panel-head"><h2>${icon('bolt', 18)} Development</h2><span class="panel-hint">${dev.skillPoints} skill point${dev.skillPoints === 1 ? '' : 's'} available</span></div>
+    <div class="panel-head"><h2>${icon('bolt', 18)} Development</h2><span class="panel-hint">${dev.skillPoints} attribute point${dev.skillPoints === 1 ? '' : 's'} available</span></div>
     <div class="dev-mini">
       <div class="dev-mini-row"><span class="style-mini-ico" style="--sc:${PLAYSTYLES[pro.styleId].color}">${icon(PLAYSTYLES[pro.styleId].icon, 18)}</span><div><b>${esc(PLAYSTYLES[pro.styleId].name)} · ${esc(styleLv.name)}</b><small>${nextLv ? `${dev.styleXP} / ${nextLv.minXP} XP to ${nextLv.name}` : 'Mastery complete'}</small></div><span class="lv-badge">Lv ${styleLv.level}</span></div>
       ${bar(nextLv ? ((dev.styleXP - styleLv.minXP) / Math.max(1, nextLv.minXP - styleLv.minXP)) * 100 : 100, { tone: 'lime' })}
@@ -368,8 +368,8 @@ function carDevelopment(app, state) {
   return `<div class="grid-2">
     <div class="col-main">
       <section class="panel">
-        <div class="panel-head"><h2>${icon('bolt', 18)} Attributes</h2><span class="panel-hint">${dev.skillPoints} skill point${dev.skillPoints === 1 ? '' : 's'} · ${pro.ovr} OVR / ${pro.potential} POT</span></div>
-        <p class="dev-lead">Spend skill points to raise attributes. A point raises overall only when it lands in a position's key attributes.${atPotential ? ' You have hit your current potential — strong performances can raise it.' : ''}</p>
+        <div class="panel-head"><h2>${icon('bolt', 18)} Attributes</h2><span class="panel-hint">${dev.skillPoints} attribute point${dev.skillPoints === 1 ? '' : 's'} · ${pro.ovr} OVR / ${pro.potential} POT</span></div>
+        <p class="dev-lead">Spend attribute points to raise attributes. A point raises overall only when it lands in a position's key attributes.${atPotential ? ' You have hit your current potential — strong performances can raise it.' : ''}</p>
         <div class="attr-upgrade-list">
           ${ATTRIBUTE_KEYS.map((k) => {
             const val = pro.attrs[k];
@@ -378,14 +378,14 @@ function carDevelopment(app, state) {
               <span class="au-name">${ATTRIBUTE_LABELS[k]}</span>
               ${bar(val, { max: 100, tone: val >= 80 ? 'lime' : val >= 65 ? 'cyan' : 'muted' })}
               <b class="au-val">${val}</b>
-              <button class="btn btn-lime btn-sm au-btn" data-action="upgrade-attr" data-key="${k}" ${can ? '' : 'disabled'} title="${can ? `Upgrade ${ATTRIBUTE_LABELS[k]}` : (atPotential ? 'At potential' : dev.skillPoints <= 0 ? 'No skill points' : 'Maxed')}">${icon('plus', 14)} 1 SP</button>
+              <button class="btn btn-lime btn-sm au-btn" data-action="upgrade-attr" data-key="${k}" ${can ? '' : 'disabled'} title="${can ? `Upgrade ${ATTRIBUTE_LABELS[k]}` : (atPotential ? 'At potential' : dev.skillPoints <= 0 ? 'No attribute points' : 'Maxed')}">${icon('plus', 14)} 1 AP</button>
             </div>`;
           }).join('')}
         </div>
         <div class="record-row">
           <div><b>${dev.xp}</b><span>career XP</span></div>
           <div><b>${dev.styleXP}</b><span>style XP</span></div>
-          <div><b>${dev.skillPoints}</b><span>skill points</span></div>
+          <div><b>${dev.skillPoints}</b><span>attribute points</span></div>
           <div><b>${pro.ovr}</b><span>overall</span></div>
           <div><b>${pro.potential}</b><span>potential</span></div>
         </div>
@@ -417,8 +417,8 @@ function carDevelopment(app, state) {
           <p>${esc(getOrigin(state).trait.desc)}</p>
         </div>
         <div class="job-box">
-          <div class="job-box-label">${icon('info', 13)} How to earn skill points</div>
-          <p>Every match gives 1 SP, plus bonus SP for wins, goals, 7.5+ ratings and Man of the Match. Meeting your season target adds +3 SP.</p>
+          <div class="job-box-label">${icon('info', 13)} How to earn attribute points</div>
+          <p>Every match gives 1 AP, plus bonus AP for wins, goals, 7.5+ ratings and Man of the Match. Meeting your season target adds +3 AP.</p>
         </div>
         <button class="btn btn-ghost btn-block" data-action="car-tab" data-tab="story">${icon('book', 15)} Read your backstory</button>
       </section>
@@ -660,7 +660,7 @@ export function careerReviewBody(app, review) {
       </div>
 
       <div class="review-ratings">
-        <div class="rr-head"><h3>${icon('spark', 16)} Rewards & changes</h3><span class="grade-pill">${review.deltas.sp} SP · ${review.deltas.xp} XP</span></div>
+        <div class="rr-head"><h3>${icon('spark', 16)} Rewards & changes</h3><span class="grade-pill">${review.deltas.sp} AP · ${review.deltas.xp} XP</span></div>
         <div class="delta-chips big">
           <span class="delta-chip up">Style XP <b>+${review.deltas.styleXP}</b></span>
           <span class="delta-chip ${review.deltas.reputation > 0 ? 'up' : review.deltas.reputation < 0 ? 'down' : ''}">Reputation <b>${review.deltas.reputation > 0 ? '+' : ''}${review.deltas.reputation.toFixed(1)}</b></span>
@@ -736,7 +736,7 @@ export function careerSeasonBody(app, review, { embedded = false } = {}) {
           <span class="delta-chip ${awards.goldenBoot ? 'up' : ''}">${icon('star', 12)} ${awards.goldenBoot ? 'Golden Boot winner' : 'Golden Boot: no'}</span>
           <span class="delta-chip ${awards.teamPOTY ? 'up' : ''}">${icon('heart', 12)} ${awards.teamPOTY ? 'Players\' Player of the Season' : 'Team POTY: no'}</span>
           <span class="delta-chip ${awards.champion ? 'up' : ''}">${icon('trophy', 12)} ${awards.champion ? 'League champion' : `${esc(CLUBS[review.championId].shortName)} champions`}</span>
-          ${review.extraSP ? `<span class="delta-chip up">+${review.extraSP} bonus SP</span>` : ''}
+          ${review.extraSP ? `<span class="delta-chip up">+${review.extraSP} bonus AP</span>` : ''}
           ${review.potentialGain ? `<span class="delta-chip up">Potential +${review.potentialGain}</span>` : ''}
         </div>
       </div>

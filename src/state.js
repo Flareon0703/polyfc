@@ -1,5 +1,7 @@
 // Local save handling. All progress lives in one localStorage entry.
 
+import { NATIONS } from './data/nations.js';
+
 export const SAVE_KEY = 'polyfc-save-v1';
 
 export function defaultSave() {
@@ -7,6 +9,7 @@ export function defaultSave() {
     version: 1,
     manager: null,
     career: null,
+    worldCup: null,
     settings: { sound: true, matchMinutes: 4 },
     freeplay: {
       clubId: 'northbridge',
@@ -41,6 +44,12 @@ export function loadSave() {
     if (!['authentic', 'competitive'].includes(out.freeplay.preset)) out.freeplay.preset = base.freeplay.preset;
     if (out.manager && (!Array.isArray(out.manager.fixtures) || !out.manager.ratings || typeof out.manager.ratings.board !== 'number')) out.manager = null;
     if (out.career && (!Array.isArray(out.career.fixtures) || !out.career.pro?.attrs || !out.career.ratings)) out.career = null;
+    const wc = out.worldCup;
+    if (wc && (!NATIONS[wc.nationId] || !Array.isArray(wc.fixtures) || !Array.isArray(wc.squad)
+      || !wc.groups || !Array.isArray(wc.groups[wc.userGroup]) || typeof wc.ap !== 'number'
+      || !wc.record || typeof wc.record.played !== 'number')) {
+      out.worldCup = null;
+    }
     return out;
   } catch {
     return base;

@@ -608,7 +608,7 @@ export function resolveCareerDecision(state, optionIndex) {
 
 export function upgradeProAttribute(state, key) {
   if (!(key in state.pro.attrs)) return { ok: false, msg: 'Unknown attribute.' };
-  if (state.development.skillPoints <= 0) return { ok: false, msg: 'No skill points left. Play matches to earn more.' };
+  if (state.development.skillPoints <= 0) return { ok: false, msg: 'No attribute points left. Play matches to earn more.' };
   if (state.pro.attrs[key] >= 99) return { ok: false, msg: 'That attribute is already maxed out.' };
   const candidate = { ...state.pro.attrs, [key]: state.pro.attrs[key] + 1 };
   const newOvr = computeOvr(candidate, state.pro.role);

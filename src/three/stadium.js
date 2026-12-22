@@ -66,13 +66,13 @@ export function createStadium({ homeClub, awayClub } = {}) {
   group.add(sky);
 
   // ---- Ground and pitch ---------------------------------------------------
-  const ground = new THREE.Mesh(track(new THREE.PlaneGeometry(240, 240)), lambert({ color: '#081712' }));
+  const ground = new THREE.Mesh(track(new THREE.PlaneGeometry(240, 240)), lambert({ color: '#0B1F18' }));
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.06;
   ground.receiveShadow = true;
   group.add(ground);
 
-  const apron = new THREE.Mesh(track(new THREE.PlaneGeometry(halfW * 2 + 14, halfL * 2 + 14)), lambert({ color: '#0F2A1F' }));
+  const apron = new THREE.Mesh(track(new THREE.PlaneGeometry(halfW * 2 + 14, halfL * 2 + 14)), lambert({ color: '#143A2A' }));
   apron.rotation.x = -Math.PI / 2;
   apron.position.y = -0.03;
   apron.receiveShadow = true;
