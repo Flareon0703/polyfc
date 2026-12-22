@@ -316,8 +316,8 @@ export const CAREER_DECISIONS = [
       },
       {
         label: 'Do the interview',
-        detail: '+4 reputation, +3 fan love, +10 style XP.',
-        effects: { reputation: 4, fans: 3, styleXP: 10 },
+        detail: '+12 reputation, +9 fan love, +10 style XP.',
+        effects: { reputation: 12, fans: 9, styleXP: 10 },
         outcome: 'You handled the questions like a veteran. The piece ran with the headline: "The kid who is not here to make up numbers."',
       },
     ],
@@ -331,8 +331,8 @@ export const CAREER_DECISIONS = [
     options: [
       {
         label: 'Fire back in the press',
-        detail: '+5 reputation, +2 fans, +10 style XP. Raises the temperature.',
-        effects: { reputation: 5, fans: 2, styleXP: 10, morale: -2 },
+        detail: '+15 reputation, +6 fans, +10 style XP. Raises the temperature.',
+        effects: { reputation: 15, fans: 6, styleXP: 10, morale: -2 },
         outcome: 'You kept it short and sharp. The back pages loved it. So did your rival, who now has a headline of his own to answer.',
       },
       {
@@ -373,8 +373,8 @@ export const CAREER_DECISIONS = [
     options: [
       {
         label: 'Lead the huddle',
-        detail: '+5 morale, +3 fans, +1 passing.',
-        effects: { morale: 5, fans: 3, attrs: { passing: 1 } },
+        detail: '+5 morale, +9 fans, +1 passing.',
+        effects: { morale: 5, fans: 9, attrs: { passing: 1 } },
         outcome: 'You did not shout. You just told the truth about how hard everyone had worked. Then you went out and ran harder than anyone.',
       },
       {

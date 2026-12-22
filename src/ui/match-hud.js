@@ -18,7 +18,7 @@ function isCoarsePointer() {
 }
 
 function keysHint(m) {
-  const pro = m?.mode === 'career' || m?.userControl === 'pro';
+  const pro = m?.mode === 'career' || m?.mode === 'national' || m?.userControl === 'pro';
   return `
         <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Shift</kbd> sprint · <kbd>Esc</kbd> pause</div>
         <div><kbd>Space</kbd> pass / tackle${pro ? ' / call' : ' · <kbd>Q</kbd> switch'}</div>
@@ -480,7 +480,7 @@ export function halftimeModalBody(app) {
         <h3>${icon('star', 16)} Your best so far</h3>
         ${ratings.map((r) => `<div class="ht-star-row"><span class="hs-num">${r.number}</span><b>${esc(r.name)}</b>${r.goals ? `<small>${r.goals}G${r.assists ? ` ${r.assists}A` : ''}</small>` : r.assists ? `<small>${r.assists}A</small>` : ''}<i>${r.rating.toFixed(1)}</i></div>`).join('')}
       </div>
-      <p class="pause-tip">${m.mode === 'career' ? 'The second half starts with the opposition kickoff. Find space, call for the ball and get your rating up.' : 'The second half starts with the opposition kickoff. The camera stays behind your goal — you attack up the pitch.'}</p>
+      <p class="pause-tip">${m.mode === 'career' || m.mode === 'national' ? 'The second half starts with the opposition kickoff. Find space, call for the ball and get your rating up.' : 'The second half starts with the opposition kickoff. The camera stays behind your goal — you attack up the pitch.'}</p>
     </div>
     <div class="modal-foot">
       <button class="btn btn-ghost" data-action="quit-match">Quit</button>

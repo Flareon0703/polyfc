@@ -9,10 +9,18 @@ import {
   ATTRIBUTE_KEYS, ATTRIBUTE_LABELS, getPlayerById,
 } from '../data/players.js';
 import {
-  CAREER_ROUNDS, getOrigin, getRivalPlayer, getRivalClubId, getCareerNextInfo, getCareerTable,
-  getCareerRoundResults, getProMarketValue, getStyleLevel, nextStyleLevel, seasonAvg, careerAvg,
-  rivalSeasonAvg, rivalCareerAvg, STYLE_LEVELS,
+  NATIONS, CONTINENT_ORDER, nationsByContinent, getNationContinent,
+} from '../data/nations.js';
+import {
+  CAREER_ROUNDS, CAREER_FAME_MAX, BALLON_DOR, ballonDorWatch, getOrigin, getRivalPlayer, getRivalClubId,
+  getCareerNextInfo, getCareerTable, getCareerRoundResults, getProMarketValue, getStyleLevel,
+  nextStyleLevel, seasonAvg, careerAvg, rivalSeasonAvg, rivalCareerAvg, STYLE_LEVELS,
 } from '../engine/career.js';
+import {
+  NATIONAL_MIN_OVR, nationalFinishLabel, nextTournamentInfo, tournamentName,
+  getNationalNextInfo, getNationalProgress,
+} from '../engine/national.js';
+import { nationTab } from './national.js';
 import { buildProPlayer, pickProNumber } from '../engine/lineup.js';
 import { getClubPosition, topScorers } from '../engine/league.js';
 import {
@@ -41,7 +49,9 @@ export function careerDraftInfo(app) {
   const rival = getPlayerById(origin.rivalPlayerId);
   const club = CLUBS[d.clubId] ?? CLUBS.redhaven;
   const number = pickProNumber(d.clubId, d.position);
-  return { origin, pos, styleId, pro, rival, club, number, displayName };
+  const nation = NATIONS[d.nationId] ?? NATIONS.england;
+  const continent = getNationContinent(nation.id);
+  return { origin, pos, styleId, pro, rival, club, number, displayName, nation, continent };
 }
 
 // ---------------------------------------------------------------------------
@@ -50,7 +60,7 @@ export function careerDraftInfo(app) {
 
 export function careerSetupScreen(app) {
   const d = app.ui.careerDraft;
-  const { origin, styleId, pro, rival, club, number } = careerDraftInfo(app);
+  const { origin, styleId, pro, rival, club, number, nation, continent } = careerDraftInfo(app);
   const style = PLAYSTYLES[styleId];
   const rivalClub = CLUBS[origin.rivalClubId];
   const nameOk = (d.name ?? '').trim().length >= 2;
@@ -133,7 +143,25 @@ export function careerSetupScreen(app) {
         </section>
 
         <section class="panel">
-          <div class="panel-head"><h2>${icon('shield', 18)} 4 · Sign your first contract</h2><span class="panel-hint">Every club has a story for you — especially your hometown club and your rival's club.</span></div>
+          <div class="panel-head"><h2>${icon('flag', 18)} 4 · Your national team</h2><span class="panel-hint">Pick the country you want to play for. Reach ${NATIONAL_MIN_OVR} OVR to get called up.</span></div>
+          <p class="dev-lead">A call-up needs ${NATIONAL_MIN_OVR} OVR. The <b>World Cup</b> comes every 4 years; <b>2 years after each World Cup</b> you can play in your continent's cup (for example AFCON for African nations, the Euros for European nations). You keep your place every cycle while you stay ${NATIONAL_MIN_OVR}+ OVR.</p>
+          <div class="nat-pick-list">
+            ${CONTINENT_ORDER.map((cid) => {
+              const cont = getNationContinent(nationsByContinent(cid)[0]?.id);
+              return `<div class="nat-pick-group">
+                <div class="nat-pick-head"><b>${esc(cont.name)}</b><span>${esc(cont.cup)}</span></div>
+                <div class="nat-pick-grid">
+                  ${nationsByContinent(cid).map((n) => `<button class="nat-chip ${nation.id === n.id ? 'selected' : ''}" data-action="car-nation" data-id="${n.id}">
+                    ${crest(n.id, 24)}<span>${esc(n.shortName)}</span><small>${n.rating}</small>${nation.id === n.id ? `<i class="tile-check">${icon('check', 12)}</i>` : ''}
+                  </button>`).join('')}
+                </div>
+              </div>`;
+            }).join('')}
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head"><h2>${icon('shield', 18)} 5 · Sign your first contract</h2><span class="panel-hint">Every club has a story for you — especially your hometown club and your rival's club.</span></div>
           <div class="club-grid">
             ${CLUB_LIST.map((c) => {
               const tag = c.id === origin.homeClub ? '<span class="club-tag home">Hometown</span>' : c.id === origin.rivalClubId ? '<span class="club-tag rival">Rival\'s club</span>' : '';
@@ -169,6 +197,11 @@ export function careerSetupScreen(app) {
             <div class="pp-value"><span class="kicker">Market value</span><b>$${Math.round((Math.pow(Math.max(1, pro.ovr - 45), 2) * 2600) / 1000)}k</b></div>
           </div>
           <div class="attrs">${ATTRIBUTE_KEYS.map((k) => `<div class="attr-row"><span>${ATTRIBUTE_LABELS[k]}</span>${bar(pro.attrs[k], { max: 100, tone: pro.attrs[k] >= 72 ? 'lime' : 'cyan' })}<b>${pro.attrs[k]}</b></div>`).join('')}</div>
+          <div class="pp-nation">
+            <div class="kicker">${icon('flag', 12)} National team · ${esc(continent.name)}</div>
+            <div class="pp-nation-row">${crest(nation.id, 34)}<div><b>${esc(nation.name)}</b><span>${esc(nation.nickname)} · ${esc(continent.cup)}</span></div></div>
+            <p>Called up at ${NATIONAL_MIN_OVR}+ OVR. World Cup every 4 years; ${esc(continent.cupShort)} 2 years later.</p>
+          </div>
           <div class="pp-trait"><span class="kicker">${icon('spark', 12)} Origin trait · ${esc(origin.trait.name)}</span><p>${esc(bonusText)}</p></div>
           <div class="pp-rival">
             <div class="kicker">${icon('swords', 12)} Your personal rival</div>
@@ -179,7 +212,7 @@ export function careerSetupScreen(app) {
           ${club.id === origin.homeClub ? `<div class="info-box lime">${icon('home', 15)} <b>Hometown hero:</b> you grew up dreaming of ${esc(club.stadium)}. The fans already know your name.</div>` : ''}
           ${replacing ? `<div class="warn-box">${icon('info', 15)} Signing here replaces your current ${esc(CLUBS[app.save.career.pro.clubId]?.shortName ?? '')} player career.</div>` : ''}
           <button class="btn btn-lime btn-xl btn-block" data-action="start-career" data-live="start" ${nameOk ? '' : 'disabled'}>${icon('play', 18)} Sign for ${esc(club.shortName)} & begin</button>
-          <p class="pp-foot">Season target: ${POSITIONS[d.position].targetContributions}+ goal contributions and a 7.0 average rating.</p>
+          <p class="pp-foot">Season target: ${POSITIONS[d.position].targetContributions}+ goal contributions and a 7.0 average rating. Ballon d'Or contender at 89+ OVR with a great season.</p>
         </div>
       </aside>
     </div>
@@ -193,6 +226,7 @@ export function careerSetupScreen(app) {
 const CAR_TABS = [
   { id: 'overview', label: 'Overview', icon: 'home' },
   { id: 'development', label: 'Development', icon: 'bolt' },
+  { id: 'nation', label: 'Nation', icon: 'flag' },
   { id: 'rival', label: 'Rival', icon: 'swords' },
   { id: 'story', label: 'Story', icon: 'book' },
   { id: 'league', label: 'League', icon: 'chart' },
@@ -203,6 +237,9 @@ export function careerHub(app) {
   const pro = state.pro;
   const club = CLUBS[pro.clubId];
   const origin = getOrigin(state);
+  const nation = NATIONS[state.nationId] ?? NATIONS.england;
+  const natCur = state.national?.current ?? null;
+  const natActive = natCur?.status === 'active';
   const tab = CAR_TABS.some((t) => t.id === app.ui.tab) ? app.ui.tab : 'overview';
   const mins = app.save.settings.matchMinutes ?? 4;
   const seasonOver = state.status === 'season-end';
@@ -214,7 +251,7 @@ export function careerHub(app) {
       <div class="hub-title">
         <div class="kicker">Player Career · ${esc(origin.title)} · Season ${state.season}${seasonOver ? ' · Season complete' : ` · Round ${state.round} / ${CAREER_ROUNDS}`}</div>
         <h1>${esc(pro.name)} <span class="hub-nick">#${pro.number} · ${esc(club.shortName)}</span></h1>
-        <div class="hub-meta"><span class="meta-chip">${icon('shirt', 12)} ${esc(POSITIONS[pro.position]?.label ?? pro.role)}</span><span class="meta-chip">${icon('star', 12)} ${pro.ovr} OVR · ${pro.potential} POT</span>${stylePill(pro.styleId)}</div>
+        <div class="hub-meta"><span class="meta-chip">${icon('shirt', 12)} ${esc(POSITIONS[pro.position]?.label ?? pro.role)}</span><span class="meta-chip">${icon('star', 12)} ${pro.ovr} OVR · ${pro.potential} POT</span><span class="meta-chip">${icon('flag', 12)} ${esc(nation.shortName)}</span>${(state.ballonDors ?? 0) > 0 ? `<span class="meta-chip bdor-chip">${icon('trophy', 12)} ${state.ballonDors} Ballon d'Or${state.ballonDors > 1 ? 's' : ''}</span>` : ''}${stylePill(pro.styleId)}</div>
       </div>
     </div>
     <div class="hub-actions">
@@ -224,15 +261,23 @@ export function careerHub(app) {
     </div>
   </div>`;
 
-  const banner = seasonOver && state.seasonReview
-    ? `<div class="banner">${icon('trophy', 18)} <span>Season ${state.season} is complete. Check your review and decide where you play next.</span>
+  let banner = '';
+  if (natActive) {
+    const nextInfo = getNationalNextInfo(natCur);
+    banner = `<div class="banner banner-nation">${icon('globe', 18)} <span><b>${esc(natCur.name)} ${natCur.year}:</b> ${esc(nation.shortName)} — ${esc(getNationalProgress(natCur))}.${nextInfo ? ` Next: ${esc(nextInfo.label)}.` : ''}</span>
+      <button class="btn btn-ghost btn-sm" data-action="car-tab" data-tab="nation">${icon('flag', 14)} Open ${esc(natCur.shortName)}</button>
+      <button class="btn btn-lime btn-sm" data-action="nat-play">${icon('play', 14)} Play Match</button>
+      <button class="btn btn-ghost btn-sm" data-action="nat-sim">${icon('tv', 14)} Sim Match</button></div>`;
+  } else if (seasonOver && state.seasonReview) {
+    banner = `<div class="banner">${icon('trophy', 18)} <span>Season ${state.season} is complete. Check your review and decide where you play next.</span>
         <button class="btn btn-ghost btn-sm" data-action="car-show-season">${icon('book', 14)} View review</button>
-        <button class="btn btn-lime btn-sm" data-action="car-show-season">${icon('arrowRight', 14)} Contract offers</button></div>`
-    : '';
+        <button class="btn btn-lime btn-sm" data-action="car-show-season">${icon('arrowRight', 14)} Contract offers</button></div>`;
+  }
 
   let body = '';
   if (tab === 'overview') body = carOverview(app, state);
   else if (tab === 'development') body = carDevelopment(app, state);
+  else if (tab === 'nation') body = nationTab(app, state);
   else if (tab === 'rival') body = carRival(app, state);
   else if (tab === 'story') body = carStory(app, state);
   else body = carLeague(app, state);
@@ -241,7 +286,7 @@ export function careerHub(app) {
     ${head}
     ${banner}
     <div class="tabs" role="tablist">
-      ${CAR_TABS.map((t) => `<button class="tab ${tab === t.id ? 'active' : ''}" data-action="car-tab" data-tab="${t.id}">${icon(t.icon, 16)} ${t.label}${t.id === 'development' && state.development.skillPoints > 0 ? `<span class="tab-dot">${state.development.skillPoints}</span>` : ''}</button>`).join('')}
+      ${CAR_TABS.map((t) => `<button class="tab ${tab === t.id ? 'active' : ''}" data-action="car-tab" data-tab="${t.id}">${icon(t.icon, 16)} ${t.label}${t.id === 'development' && state.development.skillPoints > 0 ? `<span class="tab-dot">${state.development.skillPoints}</span>` : ''}${t.id === 'nation' && natActive ? '<span class="tab-dot">!</span>' : ''}</button>`).join('')}
     </div>
     <div class="tab-body">${body}</div>
   </div>`;
@@ -271,9 +316,58 @@ function carFixtureCard(state) {
   </section>`;
 }
 
+function bdorRow(ok, label, value) {
+  return `<div class="bdor-row ${ok ? 'ok' : 'miss'}"><span class="bdor-ico">${icon(ok ? 'check' : 'x', 12)}</span><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
+}
+
+function ballonDorPanel(state) {
+  const w = ballonDorWatch(state);
+  const won = state.ballonDors ?? 0;
+  return `<section class="panel bdor ${won > 0 ? 'has-win' : ''}">
+    <div class="panel-head"><h2>${icon('trophy', 18)} Ballon d'Or race</h2><span class="panel-hint">${won > 0 ? `${won} won` : w.eligible ? 'In the running' : `${w.minOvr}+ OVR needed`}</span></div>
+    <div class="bdor-checks">
+      ${bdorRow(w.checks.ovr, `Overall ${w.minOvr}+`, `${w.ovr} OVR`)}
+      ${bdorRow(w.checks.apps, `${w.minApps}+ matches`, `${w.apps} played`)}
+      ${bdorRow(w.checks.avg, `Avg rating ${w.minAvg.toFixed(1)}+`, w.avg.toFixed(2))}
+      ${bdorRow(w.checks.contrib, `${w.needContrib}+ goal contributions`, `${w.contrib}`)}
+      ${bdorRow(w.checks.target, `Season target (${w.needRating.toFixed(1)} avg)`, w.checks.target ? 'Met' : 'Not yet')}
+    </div>
+    <div class="info-box lime bdor-reward">${icon('spark', 15)} <span>Win it: <b>+${BALLON_DOR.reward.reputation} reputation</b>, <b>+${BALLON_DOR.reward.fans} fan love</b>, condition <b>${BALLON_DOR.reward.condition}</b>.</span></div>
+    <p class="target-note">${w.eligible ? `${icon('check', 13)} Great season so far. Stay above every line until the final matchday to be a Ballon d'Or contender.` : "Hit every line by the end of the season to be a Ballon d'Or contender."}</p>
+  </section>`;
+}
+
+function nationMiniPanel(state) {
+  const nation = NATIONS[state.nationId] ?? NATIONS.england;
+  const continent = getNationContinent(nation.id);
+  const nat = state.national ?? {};
+  const cur = nat.current ?? null;
+  const eligible = state.pro.ovr >= NATIONAL_MIN_OVR;
+  const nextBase = nextTournamentInfo(state.status === 'season-end' ? state.season + 1 : state.season);
+  const next = nextBase ? { ...nextBase, ...tournamentName(nextBase.kind, nation.id) } : null;
+  const statusLine = cur
+    ? (cur.status === 'active'
+      ? `${cur.name} ${cur.year} in progress: ${getNationalProgress(cur)}.`
+      : `${cur.name} ${cur.year}: ${cur.finish === 'champion' ? 'Champions!' : nationalFinishLabel(cur.finish)}.`)
+    : eligible ? `${NATIONAL_MIN_OVR}+ OVR — eligible for the next call-up.` : `Reach ${NATIONAL_MIN_OVR} OVR to be called up (you are ${state.pro.ovr}).`;
+  return `<section class="panel nat-mini">
+    <div class="panel-head"><h2>${icon('flag', 18)} National team</h2><span class="panel-hint">${esc(continent.cupShort)}</span></div>
+    <div class="nat-mini-row">${crest(nation.id, 46)}<div><b>${esc(nation.name)}</b><span>${esc(nation.nickname)} · ${esc(continent.cup)}</span></div></div>
+    <div class="fact-grid four">
+      <div><span>Caps</span><b>${nat.caps ?? 0}</b></div>
+      <div><span>Goals</span><b>${nat.goals ?? 0}</b></div>
+      <div><span>Assists</span><b>${nat.assists ?? 0}</b></div>
+      <div><span>OVR</span><b>${state.pro.ovr}</b></div>
+    </div>
+    <div class="info-box ${eligible || cur ? 'lime' : ''}">${icon(eligible || cur ? 'check' : 'info', 15)} <span>${esc(statusLine)}${next && !cur ? ` Next: ${esc(next.name)} ${next.year} (after Season ${next.season}).` : ''}</span></div>
+    <button class="btn btn-ghost btn-block" data-action="car-tab" data-tab="nation">${icon('flag', 15)} Open Nation${cur?.status === 'active' ? ' <span class="tab-dot">!</span>' : ''}</button>
+  </section>`;
+}
+
 function carOverview(app, state) {
   const pro = state.pro;
   const club = CLUBS[pro.clubId];
+  const nation = NATIONS[state.nationId] ?? NATIONS.england;
   const dev = state.development;
   const styleLv = getStyleLevel(dev.styleXP);
   const nextLv = nextStyleLevel(dev.styleXP);
@@ -291,8 +385,8 @@ function carOverview(app, state) {
       <div class="rating-side">
         ${meter('Condition', state.ratings.condition, { tone: 'cyan' })}
         ${meter('Morale', state.ratings.morale, { tone: 'coral' })}
-        ${meter('Fan love', state.ratings.fans, { tone: 'gold' })}
-        ${meter('Reputation', state.ratings.reputation, { tone: 'violet' })}
+        ${meter('Fan love', state.ratings.fans, { tone: 'gold', max: CAREER_FAME_MAX })}
+        ${meter('Reputation', state.ratings.reputation, { tone: 'violet', max: CAREER_FAME_MAX })}
       </div>
     </div>
     <div class="record-row">
@@ -340,7 +434,7 @@ function carOverview(app, state) {
 
   return `<div class="grid-2">
     <div class="col-main">${carFixtureCard(state)}${targetCard}${news}</div>
-    <div class="col-side">${proCard}${devCard}
+    <div class="col-side">${proCard}${ballonDorPanel(state)}${nationMiniPanel(state)}${devCard}
       <section class="panel club-facts">
         <div class="panel-head"><h2>${icon('info', 18)} Pro file</h2></div>
         <div class="fact-grid">
@@ -350,6 +444,8 @@ function carOverview(app, state) {
           <div><span>Value</span><b>$${(getProMarketValue(state) / 1000).toFixed(0)}k</b></div>
           <div><span>Wage</span><b>$${(pro.wage / 1000).toFixed(1)}k/w</b></div>
           <div><span>Career apps</span><b>${state.careerTotals.apps}</b></div>
+          <div><span>Nation</span><b>${esc(nation.shortName)}</b></div>
+          <div><span>Caps</span><b>${state.national?.caps ?? 0}</b></div>
         </div>
       </section>
     </div>
@@ -725,6 +821,12 @@ export function careerSeasonBody(app, review, { embedded = false } = {}) {
   const rival = getRivalPlayer(state);
   const offers = review.offers ?? [];
   const awards = review.awards ?? {};
+  const ballonDor = review.ballonDor ?? null;
+  const international = review.international ?? null;
+  const natCur = state.national?.current ?? null;
+  const natPending = !!(natCur && natCur.status === 'active');
+  const natDone = !!(natCur && natCur.status === 'done');
+  const nation = NATIONS[state.nationId] ?? NATIONS.england;
 
   const head = `<div class="season-hero tone-${review.position === 1 ? 'lime' : review.targetMet ? 'cyan' : 'gold'}">
       <div class="sh-badge">${ring(review.avgRating * 10, review.avgRating.toFixed(2), 'Avg rating', review.targetMet ? 'lime' : 'cyan')}</div>
@@ -738,6 +840,8 @@ export function careerSeasonBody(app, review, { embedded = false } = {}) {
           <span class="delta-chip ${awards.champion ? 'up' : ''}">${icon('trophy', 12)} ${awards.champion ? 'League champion' : `${esc(CLUBS[review.championId].shortName)} champions`}</span>
           ${review.extraSP ? `<span class="delta-chip up">+${review.extraSP} bonus AP</span>` : ''}
           ${review.potentialGain ? `<span class="delta-chip up">Potential +${review.potentialGain}</span>` : ''}
+          ${ballonDor?.won ? `<span class="delta-chip up bdor-chip">${icon('trophy', 12)} Ballon d'Or winner</span>` : ballonDor?.contender ? `<span class="delta-chip up">${icon('trophy', 12)} Ballon d'Or nominee · #${ballonDor.rank}</span>` : ''}
+          ${international?.calledUp ? `<span class="delta-chip up">${icon('flag', 12)} Called up: ${esc(international.name)} ${international.year}</span>` : ''}
         </div>
       </div>
     </div>
@@ -767,7 +871,49 @@ export function careerSeasonBody(app, review, { embedded = false } = {}) {
       </div>
     </div>`;
 
-  const contractSection = `<div class="contract-section">
+  const bdorCard = ballonDor?.contender ? `<section class="panel bdor-result ${ballonDor.won ? 'won' : ''}">
+      <div class="bdor-result-head">
+        <span class="bdor-trophy">${icon('trophy', 26)}</span>
+        <div>
+          <div class="kicker">Ballon d'Or · Season ${review.season} vote</div>
+          <h3>${ballonDor.won ? `${esc(pro.name)} wins the Ballon d'Or!` : `${esc(pro.name)} finishes ${ordinal(ballonDor.rank)} in the vote`}</h3>
+          <p>${ballonDor.won
+    ? `${esc(pro.name)} was voted the best player of the season at ${pro.ovr} OVR.${ballonDor.reward ? ` Reputation +${Number(ballonDor.reward.reputation).toFixed(1)}, fan love +${Number(ballonDor.reward.fans).toFixed(1)}, condition set to ${ballonDor.reward.condition}.` : ''}`
+    : `${esc(ballonDor.winnerName)} takes the trophy this year. A great season put ${esc(pro.name)} among the contenders.`}</p>
+        </div>
+      </div>
+      ${ballonDor.won && ballonDor.reward ? `<div class="delta-chips big">
+        <span class="delta-chip up">Reputation <b>+${Number(ballonDor.reward.reputation).toFixed(1)}</b></span>
+        <span class="delta-chip up">Fan love <b>+${Number(ballonDor.reward.fans).toFixed(1)}</b></span>
+        <span class="delta-chip up">Condition <b>${ballonDor.reward.condition}</b></span>
+      </div>` : ''}
+      <div class="bdor-vote-list">
+        ${(ballonDor.table ?? []).map((r, i) => {
+    const rClub = CLUBS[r.clubId];
+    return `<div class="bdor-vote-row ${r.isPro ? 'mine' : ''} ${i === 0 ? 'top' : ''}">
+            <span class="bdor-rank">${i + 1}</span>
+            ${rClub ? crest(rClub.id, 20) : ''}
+            <span class="bdor-name">${esc(r.name)}${r.isPro ? ' <small>(you)</small>' : ''}${rClub ? ` <small>${esc(rClub.shortName)}</small>` : ''}</span>
+            <span class="bdor-stats">${r.goals}G ${r.assists}A</span>
+            <span class="bdor-score">${Number(r.score).toFixed(1)}</span>
+          </div>`;
+  }).join('')}
+      </div>
+    </section>` : '';
+
+  let intlCard = '';
+  if (international) {
+    if (international.calledUp) {
+      intlCard = `<div class="info-box lime nat-callup-box">${icon('flag', 15)} <div><b>Called up! ${esc(nation.name)} · ${esc(international.name)} ${international.year}</b><span>${esc(pro.name)} is in the ${esc(nation.shortName)} squad for Group ${esc(international.group ?? '-')}${international.rivals?.length ? ` with ${esc(international.rivals.join(', '))}` : ''}. Report for duty, play or simulate your ${esc(nation.shortName)} matches, then choose your next club.</span></div></div>`;
+    } else {
+      intlCard = `<div class="warn-box">${icon('info', 15)} <b>Not called up for the ${esc(international.name)} ${international.year}.</b> A call-up needs ${NATIONAL_MIN_OVR} OVR; you finished the season on ${state.pro.ovr} OVR. Your ${esc(nation.shortName)} debut can come at the next tournament.</div>`;
+    }
+  }
+  if (natDone && natCur) {
+    intlCard += `<div class="info-box">${icon('trophy', 15)} <b>${esc(natCur.name)} ${natCur.year}:</b> ${natCur.userFinish === 'champion' ? 'Champions!' : esc(nationalFinishLabel(natCur.userFinish))}. ${natCur.proStats.goals} goal${natCur.proStats.goals === 1 ? '' : 's'} in ${natCur.proStats.apps} match${natCur.proStats.apps === 1 ? '' : 'es'}. Contract offers are open below.</div>`;
+  }
+
+  const contractSection = !natPending ? `<div class="contract-section">
       <h3 class="mini-head">${icon('shirt', 16)} Where next season?</h3>
       <p class="contract-lead">Your contract at ${esc(club.shortName)} runs out. Stay and build, or accept one of the offers on the table. Your rival will be watching either way.</p>
       <div class="offer-grid">
@@ -787,18 +933,20 @@ export function careerSeasonBody(app, review, { embedded = false } = {}) {
           </div>`;
   }).join('')}
       </div>
-    </div>`;
+    </div>` : '';
 
   if (embedded) {
-    return `<div class="season-embedded panel">${head}${contractSection}</div>`;
+    return `<div class="season-embedded panel">${head}${bdorCard}${intlCard}${contractSection}</div>`;
   }
   return `<div class="modal-head">
-      <div class="kicker">Season complete${awards.champion ? ' · Champions' : ''}</div>
+      <div class="kicker">Season complete${awards.champion ? ' · Champions' : ''}${ballonDor?.won ? ' · Ballon d\'Or winner' : ''}</div>
       <h2>Season ${review.season} review</h2>
     </div>
-    <div class="modal-body season-body">${head}${contractSection}</div>
+    <div class="modal-body season-body">${head}${bdorCard}${intlCard}${contractSection}</div>
     <div class="modal-foot">
-      <button class="btn btn-ghost" data-action="post-continue">Close</button>
+      ${natPending && natCur
+    ? `<button class="btn btn-lime btn-block" data-action="car-national-go">${icon('flag', 16)} Report for ${esc(natCur.shortName)} duty</button>`
+    : `<button class="btn btn-ghost" data-action="post-continue">Close</button>`}
     </div>`;
 }
 

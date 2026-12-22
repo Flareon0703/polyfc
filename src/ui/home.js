@@ -92,12 +92,12 @@ export function homeScreen(app) {
       <article class="mode-card mode-career" style="--mc:#FF6A4A">
         <div class="mode-top"><span class="mode-ico">${icon('shirt', 24)}</span><span class="mode-kicker">Player Career</span></div>
         <h3>From the docks<br>to the crown.</h3>
-        <p>Build a pro from one of four origins. Live a three-chapter backstory, upgrade your skills and settle a personal score with your rival.</p>
+        <p>Build a pro from one of four origins. Live a three-chapter backstory, chase the Ballon d'Or and lead your national team at World Cups and continental cups.</p>
         <ul class="mode-list">
           <li>${icon('check', 14)} Four origins with full backstories</li>
-          <li>${icon('check', 14)} A personal rival who never stops scoring</li>
-          <li>${icon('check', 14)} Attribute points, traits & playstyle mastery</li>
-          <li>${icon('check', 14)} Story decisions, milestones & transfer offers</li>
+          <li>${icon('check', 14)} Ballon d'Or race at 89+ OVR — win 500+ reputation and fan love</li>
+          <li>${icon('check', 14)} Pick your nation: World Cup every 4 years, your continent's cup 2 years later</li>
+          <li>${icon('check', 14)} Attribute points, traits, rival, decisions & transfer offers</li>
         </ul>
         <div class="mode-cta">${carCard}</div>
       </article>

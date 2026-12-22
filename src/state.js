@@ -10,6 +10,84 @@ const WC_GROUP_IDS = ['A', 'B', 'C', 'D'];
 const WC_STAGES = ['group', 'qf', 'sf', 'final', 'done'];
 const WC_ROLES = ['GK', 'DEF', 'MID', 'FWD'];
 const WC_RECORD_KEYS = ['played', 'won', 'drawn', 'lost', 'gf', 'ga'];
+const CAREER_FAME_MAX = 2000;
+const NAT_KINDS = ['worldcup', 'continental'];
+const NAT_STAGES = ['group', 'qf', 'sf', 'final', 'done'];
+const NAT_FINISHES = ['champion', 'runner-up', 'sf', 'qf', 'group'];
+const NAT_RECORD_KEYS = ['played', 'won', 'drawn', 'lost', 'gf', 'ga'];
+const NAT_PRO_KEYS = ['apps', 'goals', 'assists', 'motm', 'ratingSum'];
+
+function clampNum(v, min, max, fallback) {
+  const n = typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+// A saved career national tournament must be complete enough to render and
+// play. Anything suspicious is dropped instead of breaking the career.
+function isValidNationalTournament(t, nationId) {
+  if (!t || typeof t !== 'object') return false;
+  if (!NAT_KINDS.includes(t.kind) || !NAT_STAGES.includes(t.stage)) return false;
+  if (t.status !== 'active' && t.status !== 'done') return false;
+  if (t.nationId !== nationId || !NATIONS[t.nationId]) return false;
+  if (typeof t.year !== 'number' || !Number.isFinite(t.year)) return false;
+  if (typeof t.round !== 'number' || t.round < 1) return false;
+  const groupIds = t.kind === 'worldcup' ? ['A', 'B', 'C', 'D'] : ['A', 'B'];
+  if (!Array.isArray(t.groupIds) || t.groupIds.length !== groupIds.length || !groupIds.every((g) => t.groupIds.includes(g))) return false;
+  if (!t.groups || typeof t.groups !== 'object') return false;
+  for (const g of groupIds) {
+    const ids = t.groups[g];
+    if (!Array.isArray(ids) || ids.length !== 4 || !ids.every((id) => !!NATIONS[id])) return false;
+  }
+  if (!groupIds.includes(t.userGroup) || !t.groups[t.userGroup].includes(t.nationId)) return false;
+  const minFixtures = t.kind === 'worldcup' ? 24 : 12;
+  if (!Array.isArray(t.fixtures) || t.fixtures.length < minFixtures) return false;
+  if (!t.fixtures.every((f) => f && typeof f.id === 'string' && typeof f.stage === 'string'
+    && !!NATIONS[f.home] && !!NATIONS[f.away] && typeof f.played === 'boolean')) return false;
+  if (!t.record || typeof t.record !== 'object') return false;
+  if (!NAT_RECORD_KEYS.every((k) => typeof t.record[k] === 'number' && Number.isFinite(t.record[k]) && t.record[k] >= 0)) return false;
+  if (!t.proStats || typeof t.proStats !== 'object') return false;
+  if (!NAT_PRO_KEYS.every((k) => typeof t.proStats[k] === 'number' && Number.isFinite(t.proStats[k]) && t.proStats[k] >= 0)) return false;
+  if (!t.scorers || typeof t.scorers !== 'object') return false;
+  if (!Array.isArray(t.news)) return false;
+  if (t.userFinish != null && !NAT_FINISHES.includes(t.userFinish)) return false;
+  if (t.champion != null && !NATIONS[t.champion]) return false;
+  return true;
+}
+
+// Repair and migrate a saved Player Career (0-100 reputation/fan love from
+// older saves becomes 0-2000; national team fields get safe defaults).
+function normalizeCareer(c) {
+  if (!c || typeof c !== 'object') return null;
+  if (!Array.isArray(c.fixtures) || !c.pro?.attrs || !c.ratings) return null;
+  const r = c.ratings;
+  const legacy = c.ratingsVersion !== 2;
+  if (legacy) {
+    // Version 1 stored reputation and fan love on a 0-100 scale.
+    r.reputation = clampNum(r.reputation, 0, 100, 0) * 10;
+    r.fans = clampNum(r.fans, 0, 100, 0) * 10;
+    c.ratingsVersion = 2;
+  }
+  r.reputation = clampNum(r.reputation, 0, CAREER_FAME_MAX, 0);
+  r.fans = clampNum(r.fans, 0, CAREER_FAME_MAX, 0);
+  r.morale = clampNum(r.morale, 10, 100, 76);
+  r.condition = clampNum(r.condition, 35, 100, 100);
+  if (!NATIONS[c.nationId]) c.nationId = NATIONS[c.pro.nationId] ? c.pro.nationId : 'england';
+  c.pro.nationId = c.nationId;
+  c.pro.nation = NATIONS[c.nationId].name;
+  c.ballonDors = Math.floor(clampNum(c.ballonDors, 0, 999, 0));
+  if (!Array.isArray(c.ballonDorHistory)) c.ballonDorHistory = [];
+  if (!Array.isArray(c.news)) c.news = [];
+  if (!c.national || typeof c.national !== 'object') c.national = {};
+  const nat = c.national;
+  nat.caps = Math.floor(clampNum(nat.caps, 0, 99999, 0));
+  nat.goals = Math.floor(clampNum(nat.goals, 0, 99999, 0));
+  nat.assists = Math.floor(clampNum(nat.assists, 0, 99999, 0));
+  nat.motm = Math.floor(clampNum(nat.motm, 0, 99999, 0));
+  if (!Array.isArray(nat.history)) nat.history = [];
+  nat.current = nat.current != null && isValidNationalTournament(nat.current, c.nationId) ? nat.current : null;
+  if (nat.lastCallup !== null && typeof nat.lastCallup !== 'object') nat.lastCallup = null;
+  return c;
+}
 
 // A saved World Cup must be complete enough to render and play without
 // throwing. Anything suspicious is dropped instead of breaking the boot.
@@ -85,7 +163,7 @@ export function loadSave() {
     if (!['casual', 'pro', 'legend'].includes(out.freeplay.difficultyId)) out.freeplay.difficultyId = base.freeplay.difficultyId;
     if (!['authentic', 'competitive'].includes(out.freeplay.preset)) out.freeplay.preset = base.freeplay.preset;
     if (out.manager && (!Array.isArray(out.manager.fixtures) || !out.manager.ratings || typeof out.manager.ratings.board !== 'number')) out.manager = null;
-    if (out.career && (!Array.isArray(out.career.fixtures) || !out.career.pro?.attrs || !out.career.ratings)) out.career = null;
+    out.career = out.career ? normalizeCareer(out.career) : null;
     if (out.worldCup) {
       if (!isValidWorldCup(out.worldCup)) {
         out.worldCup = null;

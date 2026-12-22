@@ -17,7 +17,7 @@ Any static file server works too (for example `npx serve .` or `python -m http.s
 ## Modes
 
 - **Manager Mode** — take a job at one of eight fictional clubs. Five live ratings (Board, Fans, Tactical, Man-management, Media) decide your grade and whether the board keeps faith. Set training focus and team talks, switch between six playstyles with growing familiarity, manage morale, chase the Golden Boot and survive the board's expectations across a 14-round double round-robin season.
-- **Player Career Mode** — build a pro from four origins, each with a three-chapter backstory, an origin trait and a personal rival. Play matches as your pro (or simulate), earn attribute points (AP), upgrade attributes, master your playstyle, make story decisions, chase milestones and pick your next club from contract offers at the end of each season.
+- **Player Career Mode** — build a pro from four origins, each with a three-chapter backstory, an origin trait and a personal rival. Pick your national team in setup (48 nations across 6 continents). Play matches as your pro (or simulate), earn attribute points (AP), upgrade attributes, master your playstyle, make story decisions, chase milestones, win the Ballon d'Or, answer national team call-ups and pick your next club from contract offers at the end of each season.
 - **World Cup** — pick one of 16 national teams, get drawn into one of four seeded groups and lead your nation through three group matchdays, the quarter-finals, the semi-finals and the final. Play or simulate every match. Every match earns attribute points (AP); spend them to make your squad stronger.
 - **Freeplay** — any club against any club, any playstyle, three difficulty levels, 2–6 minute matches and a choice of **Authentic** or **Competitive** gameplay preset. Nothing is saved to a league.
 
@@ -26,7 +26,7 @@ Any static file server works too (for example `npx serve .` or `python -m http.s
 - 8 clubs: Northbridge FC, Kingsmoor United, Redhaven Athletic, Solaris SC, Ironvale Town, Verdant City, AFC Meridian, Blackwater Rovers.
 - 6 playstyles: High Press, Tiki-Taka, Counter Attack, Wing Play, Total Football, Low Block. Each changes how the AI moves, presses, passes and shoots. Tactical edges (each style beats two others and struggles against two): High Press beats Tiki-Taka and Wing Play; Tiki-Taka beats Low Block and Counter Attack; Counter Attack beats High Press and Total Football; Wing Play beats Tiki-Taka and Low Block; Total Football beats High Press and Low Block; Low Block beats Counter Attack and Total Football.
 - 4 rivalries: The Forge Derby (Northbridge vs Ironvale), The Crown & Anchor (Redhaven vs Kingsmoor), The River Run (Verdant vs Meridian), The Eclipse Derby (Solaris vs Blackwater).
-- 16 national teams for the World Cup: Brazil, England, France, Argentina, Spain, Portugal, Germany, Netherlands, Italy, Morocco, Japan, Mexico, Nigeria, Ghana, Ireland and Jamaica. Each has its own crest, kit colours, playstyle, coach and a 10-player squad. Six nations include marquee stars from the league squads (for example Marcus Kane and Julian Crest for England, Rafael Vela for Brazil, Kofi Mensah for Ghana); the other players are generated for each nation.
+- 48 national teams across 6 continents (8 each): UEFA (Europe), CONMEBOL (South America), CAF (Africa), AFC (Asia), CONCACAF (North & Central America) and OFC (Oceania). Each has its own crest, kit colours, playstyle, coach and a 10-player squad. The original 16-team World Cup pool (Brazil, England, France, Argentina, Spain, Portugal, Germany, Netherlands, Italy, Morocco, Japan, Mexico, Nigeria, Ghana, Ireland and Jamaica) is still the World Cup draw pool; the other 32 nations join Player Career internationals. Six nations include marquee stars from the league squads (for example Marcus Kane and Julian Crest for England, Rafael Vela for Brazil, Kofi Mensah for Ghana); the other players are generated for each nation.
 
 ## World Cup and attribute points
 
@@ -35,6 +35,14 @@ Any static file server works too (for example `npx serve .` or `python -m http.s
 - **Attribute points (AP)** — you start with 3 AP. Every World Cup match earns 2 AP, plus 2 more for a win (1 for a draw), 1 more for scoring two or more goals, and 5 more for winning the final. 1 AP raises one squad attribute by 1 point (up to 99), and the player's OVR updates immediately. Player Career uses the same currency for your pro.
 - **Squad** — each squad has 10 players (2 GK, 3 DEF, 3 MID, 2 FWD). Open the Squad tab to see attributes and spend AP on any player; upgraded players keep their new ratings in the next live match.
 - **Saving** — the active tournament, bracket, squad upgrades and AP are saved with the rest of your progress.
+
+## Ballon d'Or, reputation and national teams (Player Career)
+
+- **Reputation and fan love** run from 0 to 2000 in Player Career; condition runs from 0 to 100. Older saves (0–100) are converted on load (×10).
+- **Ballon d'Or** — at 89+ OVR you can be a contender if you had a great season: at least 8 appearances, an average rating of 7.3 (7.0 for defenders), 1.5× your season target in goal contributions and the season target met. Three rival stars score 44–72 in the vote; you win the Ballon d'Or if you finish first. Winning it gives **+500 reputation, +500 fan love and condition 100**. The hub shows the live Ballon d'Or race, including every line you still need to hit.
+- **National team call-ups** — you pick your nation in the initial setup. At the end of a season you are called up if you have **82+ OVR**. The World Cup (16 nations: four groups, quarter-finals, semi-finals, final) comes every 4 years (2026, 2030, 2034…). **Two years after each World Cup** comes your continent's cup (2028, 2032…): the UEFA European Championship (Euros), CONMEBOL Copa América, CAF Africa Cup of Nations (AFCON), AFC Asian Cup, CONCACAF Gold Cup or OFC Nations Cup. The continental cup has all 8 nations of your continent (two groups of four, semi-finals, final).
+- **International matches** — you control your pro in the national team and can play or simulate every match from the Nation tab. Wins, goals, assists and high ratings add caps and boost reputation and fan love. You must finish the tournament with your nation before you choose your next club; finished tournaments are stored in your nation's history.
+- **Rewards scale** — all Player Career reputation and fan gain is on the ×3 scale of the old numbers (reputation and fan love are now out of 2000), and market value, offers and club strength use the same scale as before.
 
 ## FC-style gameplay
 
@@ -82,8 +90,8 @@ polyfc/
     state.js            save/load
     audio.js            synthesized WebAudio sound effects
     data/               clubs, nations, teams, rivalries, playstyles, origins, squads, gameplay presets
-    engine/             headless simulation, World Cup engine, live 7-a-side match engine (match*.js)
-    ui/                 home, manager, career, worldcup, match HUD, shared parts
+    engine/             headless simulation, World Cup engine, national team engine, live 7-a-side match engine (match*.js)
+    ui/                 home, manager, career, national, worldcup, match HUD, shared parts
     three/              stadium, player models, match view
   tools/                headless smoke and balance scripts (Node)
 ```
@@ -95,6 +103,7 @@ node tools/smoke.mjs match|manager|career|all   # headless engine + mode checks
 node tools/check-sack.mjs                      # mid-season sacking review check
 node tools/check-fc-features.mjs               # presets, timed finishing and through balls
 node tools/check-world-cup.mjs                 # World Cup draw, bracket, penalties, AP and saves
+node tools/check-career-national.mjs           # Ballon d'Or, call-ups, continental cups, fame migration
 SEEDS=2 MINUTES=4 node tools/style-matrix.mjs  # playstyle balance matrix
 ```
 

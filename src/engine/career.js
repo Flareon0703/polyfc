@@ -20,9 +20,35 @@ import {
   buildLineup, buildClubLineup, buildProPlayer, pickProNumber, getStyleLevel,
   nextStyleLevel, getProEffectiveAttrs, STYLE_LEVELS,
 } from './lineup.js';
-import { clamp, mulberry32, hashSeed, uid } from './rng.js';
+import { NATIONS } from '../data/nations.js';
+import {
+  FAME_MAX, NATIONAL_MIN_OVR, createNationalTournament, nationalCallupInfo,
+  summarizeNationalTournament, tournamentForSeason,
+} from './national.js';
+import { clamp, mulberry32, hashSeed, shuffle, uid } from './rng.js';
 
 export const CAREER_ROUNDS = totalRounds(CLUB_IDS);
+
+// Reputation and fan love use a 0-2000 scale in Player Career. Condition
+// stays on 0-100. Old saves (0-100) are converted on load in state.js.
+export const CAREER_FAME_MAX = FAME_MAX;
+export const CAREER_RATINGS_VERSION = 2;
+
+// Ballon d'Or: a contender needs 89+ OVR and a great season. Winning it
+// gives +500 reputation, +500 fan love and condition 100.
+export const BALLON_DOR = {
+  minOvr: 89,
+  minApps: 8,
+  minAvg: 7.3,
+  minAvgDef: 7.0,
+  contribMult: 1.5,
+  reward: { reputation: 500, fans: 500, condition: 100 },
+};
+
+export const BALLON_RIVALS = [
+  'rafael-vela', 'marcus-kane', 'julian-crest', 'callum-shore',
+  'imani-okafor', 'kofi-mensah', 'zeke-navarro', 'danny-ashcroft',
+];
 
 function round1(v) {
   return Math.round(v * 10) / 10;
@@ -82,7 +108,7 @@ export function rivalCareerAvg(state) {
 // Creation
 // ---------------------------------------------------------------------------
 
-export function createCareerState({ name, position, originId, styleId, clubId, seed = 1 }) {
+export function createCareerState({ name, position, originId, styleId, clubId, nationId = 'england', seed = 1 }) {
   const pro = buildProPlayer({ name, position, originId, styleId });
   pro.clubId = clubId;
   pro.number = pickProNumber(clubId, position);
@@ -90,21 +116,29 @@ export function createCareerState({ name, position, originId, styleId, clubId, s
   const origin = ORIGINS[originId];
   const rival = getPlayerById(origin.rivalPlayerId);
   const club = CLUBS[clubId];
-  const startRep = { dockyard: 10, academy: 20, steelborn: 7, showman: 14 }[originId] ?? 10;
+  const nation = NATIONS[nationId] ?? NATIONS.england;
+  pro.nationId = nation.id;
+  pro.nation = nation.name;
+  const startRep = ({ dockyard: 100, academy: 200, steelborn: 70, showman: 140 }[originId] ?? 100) + (clubId === origin.rivalClubId ? 60 : 0);
 
   const state = {
     seed,
     pro,
+    nationId: nation.id,
     season: 1,
     round: 1,
     fixtures: generateFixtures(CLUB_IDS, seed + 173),
     scorers: {},
     ratings: {
-      reputation: startRep + (clubId === origin.rivalClubId ? 6 : 0),
-      fans: (origin.homeClub === clubId ? 28 : 12),
+      reputation: startRep,
+      fans: (origin.homeClub === clubId ? 280 : 120),
       morale: 76,
       condition: 100,
     },
+    ratingsVersion: CAREER_RATINGS_VERSION,
+    national: { caps: 0, goals: 0, assists: 0, motm: 0, current: null, history: [], lastCallup: null },
+    ballonDors: 0,
+    ballonDorHistory: [],
     development: {
       skillPoints: 2,
       styleXP: 0,
@@ -206,7 +240,7 @@ export function getCareerRoundResults(state, round) {
 export function getProMarketValue(state) {
   const { pro, ratings } = state;
   const ageFactor = pro.age <= 23 ? 1.25 : pro.age <= 28 ? 1.0 : 0.65;
-  const base = Math.pow(Math.max(1, pro.ovr - 45), 2) * 2600 + ratings.reputation * 42000;
+  const base = Math.pow(Math.max(1, pro.ovr - 45), 2) * 2600 + Math.min(100, ratings.reputation / 10) * 42000;
   return Math.round((base * ageFactor) / 10000) * 10000;
 }
 
@@ -226,7 +260,8 @@ export function getCareerMatchSetup(state) {
   });
   const oppLineup = buildClubLineup(info.oppId);
   const styleLevelBonus = styleLv.bonus;
-  const powerMod = (state.ratings.morale - 72) * 0.02 + (state.ratings.reputation - 12) * 0.012 + styleLevelBonus * 0.12;
+  const repScale = Math.min(100, state.ratings.reputation / 10);
+  const powerMod = (state.ratings.morale - 72) * 0.02 + (repScale - 12) * 0.012 + styleLevelBonus * 0.12;
   return { info, userLineup, oppLineup, styleLevel: styleLv, powerMod, extraBoosts };
 }
 
@@ -465,15 +500,15 @@ export function finalizeCareerRound(state, result) {
     });
   }
 
-  const repDelta = (win ? 2 : outcome === 'D' ? 0.5 : -0.5) + proGoals * 2.2 + proAssists * 1.2 + (rating >= 8 ? 2 : 0) + (isRivalMatch ? (win ? 2.5 : outcome === 'D' ? 0.5 : -0.5) : 0);
-  const fansDelta = (win ? 3 : outcome === 'D' ? 1 : -0.5) + proGoals * 2 + (rating >= 7.8 ? 2 : 0) + (isRivalMatch ? (win ? 2 : -1) : 0);
+  const repDelta = (win ? 6 : outcome === 'D' ? 1.5 : -1.5) + proGoals * 6.6 + proAssists * 3.6 + (rating >= 8 ? 6 : 0) + (isRivalMatch ? (win ? 7.5 : outcome === 'D' ? 1.5 : -1.5) : 0);
+  const fansDelta = (win ? 9 : outcome === 'D' ? 3 : -1.5) + proGoals * 6 + (rating >= 7.8 ? 6 : 0) + (isRivalMatch ? (win ? 6 : -3) : 0);
   let moraleDelta = win ? 6 : outcome === 'D' ? 1 : -5;
   moraleDelta += (rating - 6.5) * 2 + proGoals * 2;
   if (motm) moraleDelta += 3;
   const fatigue = (state.pro.role === 'MID' ? 20 : state.pro.role === 'DEF' ? 17 : 18) + (proGoals > 0 ? 1 : 0);
   const conditionDelta = 25 - fatigue + (win ? 2 : 0);
-  state.ratings.reputation = clamp(state.ratings.reputation + repDelta, 0, 100);
-  state.ratings.fans = clamp(state.ratings.fans + fansDelta, 0, 100);
+  state.ratings.reputation = clamp(state.ratings.reputation + repDelta, 0, CAREER_FAME_MAX);
+  state.ratings.fans = clamp(state.ratings.fans + fansDelta, 0, CAREER_FAME_MAX);
   state.ratings.morale = clamp(state.ratings.morale + moraleDelta, 10, 100);
   state.ratings.condition = clamp(state.ratings.condition + conditionDelta, 35, 100);
 
@@ -579,8 +614,8 @@ export function resolveCareerDecision(state, optionIndex) {
   const fx = option.effects ?? {};
   const keyAttrs = KEY_ATTRS[state.pro.position] ?? KEY_ATTRS.CM;
   const beforeLevel = getStyleLevel(state.development.styleXP).level;
-  if (fx.reputation) state.ratings.reputation = clamp(state.ratings.reputation + fx.reputation, 0, 100);
-  if (fx.fans) state.ratings.fans = clamp(state.ratings.fans + fx.fans, 0, 100);
+  if (fx.reputation) state.ratings.reputation = clamp(state.ratings.reputation + fx.reputation, 0, CAREER_FAME_MAX);
+  if (fx.fans) state.ratings.fans = clamp(state.ratings.fans + fx.fans, 0, CAREER_FAME_MAX);
   if (fx.morale) state.ratings.morale = clamp(state.ratings.morale + fx.morale, 10, 100);
   if (fx.condition) state.ratings.condition = clamp(state.ratings.condition + fx.condition, 35, 100);
   if (fx.styleXP) state.development.styleXP += fx.styleXP;
@@ -640,7 +675,8 @@ function generateOffers(state, seasonSummary) {
   const rivalClubId = getRivalClubId(state);
   const contributions = seasonSummary.contributions;
   const avg = seasonSummary.avgRating;
-  const interest = ratings.reputation * 0.5 + avg * 7.5 + contributions * 2.4 + (seasonSummary.position <= 3 ? 5 : 0) + (pro.potential - 80) * 0.3 + (seasonSummary.awards.goldenBoot ? 5 : 0) + (seasonSummary.targetMet ? 3 : 0);
+  const repScale = Math.min(100, ratings.reputation / 10);
+  const interest = repScale * 0.5 + avg * 7.5 + contributions * 2.4 + (seasonSummary.position <= 3 ? 5 : 0) + (pro.potential - 80) * 0.3 + (seasonSummary.awards.goldenBoot ? 5 : 0) + (seasonSummary.targetMet ? 3 : 0);
   const offers = [];
   for (const id of CLUB_IDS) {
     if (id === pro.clubId) continue;
@@ -650,7 +686,7 @@ function generateOffers(state, seasonSummary) {
     if (id === getOrigin(state).homeClub) need -= 5;
     if (interest < need) continue;
     const wage = Math.round((Math.pow(pro.ovr, 2) * 1.85 * (club.prestige / 74)) / 100) * 100;
-    const bonus = Math.round((ratings.reputation * 900 + pro.ovr * 450) / 100) * 100;
+    const bonus = Math.round((repScale * 900 + pro.ovr * 450) / 100) * 100;
     let reason;
     if (id === rivalClubId) reason = 'A shock move across the rivalry. The back pages would melt.';
     else if (id === getOrigin(state).homeClub) reason = 'A return home. The story writes itself.';
@@ -660,6 +696,129 @@ function generateOffers(state, seasonSummary) {
   }
   offers.sort((a, b) => b.prestige - a.prestige || b.wage - a.wage);
   return offers.slice(0, 3);
+}
+
+// ---------------------------------------------------------------------------
+// Ballon d'Or and international call-ups
+// ---------------------------------------------------------------------------
+
+export function ballonDorTargets(state) {
+  const role = state.pro.role;
+  const target = state.seasonTarget ?? { contributions: 5, rating: 7.0 };
+  return {
+    minOvr: BALLON_DOR.minOvr,
+    minApps: BALLON_DOR.minApps,
+    minAvg: role === 'DEF' ? BALLON_DOR.minAvgDef : BALLON_DOR.minAvg,
+    needContrib: Math.ceil((target.contributions ?? 5) * BALLON_DOR.contribMult),
+    needRating: target.rating ?? 7.0,
+  };
+}
+
+/** Live progress toward the Ballon d'Or for the current season. */
+export function ballonDorWatch(state) {
+  const s = state.stats ?? newStats();
+  const avg = s.apps > 0 ? s.ratingSum / s.apps : 0;
+  const contrib = s.goals + s.assists;
+  const t = ballonDorTargets(state);
+  const target = state.seasonTarget ?? { contributions: 5, rating: 7.0 };
+  const targetMet = s.apps > 0 && contrib >= target.contributions && avg >= target.rating;
+  const checks = {
+    ovr: state.pro.ovr >= t.minOvr,
+    apps: s.apps >= t.minApps,
+    avg: s.apps > 0 && avg >= t.minAvg,
+    contrib: contrib >= t.needContrib,
+    target: targetMet,
+  };
+  return {
+    ...t,
+    ovr: state.pro.ovr,
+    apps: s.apps,
+    avg: round1(avg),
+    contrib,
+    checks,
+    eligible: Object.values(checks).every(Boolean),
+    won: state.ballonDors ?? 0,
+  };
+}
+
+function resolveBallonDor(state, { avg, contributions, goldenBoot, teamPOTY, champion }) {
+  const watch = ballonDorWatch(state);
+  const empty = { contender: false, won: false, rank: null, proScore: 0, table: [], reward: null, winnerName: null, winnerId: null, winnerClubId: null };
+  if (!watch.eligible) return empty;
+  const rng = mulberry32(hashSeed(`ballon-${state.seed}-${state.season}-${state.pro.name}`));
+  const pool = BALLON_RIVALS.filter((id) => !!getPlayerById(id));
+  const rivals = shuffle(pool, rng).slice(0, 3).map((id) => {
+    const p = getPlayerById(id);
+    const score = round1(44 + rng() * 28);
+    const goals = Math.max(3, Math.round(score * 0.28 + (rng() - 0.5) * 4));
+    const assists = Math.max(1, Math.round(score * 0.12 + (rng() - 0.5) * 3));
+    return { playerId: id, name: p.name, clubId: p.clubId ?? null, isPro: false, score, goals, assists };
+  });
+  const proScore = round1((avg - 6.5) * 10 + contributions * 1.6 + (champion ? 12 : 0) + (goldenBoot ? 8 : 0) + (teamPOTY ? 6 : 0) + (state.pro.ovr - BALLON_DOR.minOvr) * 1.5);
+  const table = [
+    { playerId: 'pro', name: state.pro.name, clubId: state.pro.clubId, isPro: true, score: proScore, goals: state.stats.goals, assists: state.stats.assists },
+    ...rivals,
+  ].sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+  const rank = table.findIndex((r) => r.isPro) + 1;
+  const won = rank === 1;
+  const top = table[0];
+  const result = {
+    contender: true, won, rank, proScore, table,
+    winnerName: top.name, winnerId: top.playerId, winnerClubId: top.clubId ?? null, reward: null,
+  };
+  if (won) {
+    const beforeRep = state.ratings.reputation;
+    const beforeFans = state.ratings.fans;
+    state.ratings.reputation = clamp(state.ratings.reputation + BALLON_DOR.reward.reputation, 0, CAREER_FAME_MAX);
+    state.ratings.fans = clamp(state.ratings.fans + BALLON_DOR.reward.fans, 0, CAREER_FAME_MAX);
+    state.ratings.condition = Math.max(state.ratings.condition, BALLON_DOR.reward.condition);
+    state.ballonDors = (state.ballonDors ?? 0) + 1;
+    result.reward = {
+      reputation: round1(state.ratings.reputation - beforeRep),
+      fans: round1(state.ratings.fans - beforeFans),
+      condition: BALLON_DOR.reward.condition,
+    };
+    addNews(state, {
+      type: 'milestone', tag: "Ballon d'Or",
+      title: `${state.pro.name} wins the Ballon d'Or`,
+      text: `The best player of the season is ${state.pro.name}. The award lands with ${state.pro.ovr} OVR, a ${round1(avg).toFixed(2)} average rating and ${contributions} goal contributions. Reputation +${result.reward.reputation}, fan love +${result.reward.fans}, condition ${BALLON_DOR.reward.condition}.`,
+    });
+  } else {
+    addNews(state, {
+      type: 'story', tag: "Ballon d'Or",
+      title: `${state.pro.name} finishes ${ordinal(rank)} in the Ballon d'Or vote`,
+      text: `${top.name} takes the trophy this year. ${state.pro.name} was a contender after a great season and will be back.`,
+    });
+  }
+  if (!Array.isArray(state.ballonDorHistory)) state.ballonDorHistory = [];
+  state.ballonDorHistory.push({ season: state.season, won, rank, winnerName: top.name, winnerId: top.playerId, proScore });
+  return result;
+}
+
+function resolveInternationalSummer(state) {
+  const nationId = state.nationId;
+  const info = nationalCallupInfo(state.season, nationId);
+  if (!info) return null;
+  const nation = NATIONS[nationId] ?? NATIONS.england;
+  const calledUp = state.pro.ovr >= NATIONAL_MIN_OVR;
+  if (calledUp) {
+    const t = createNationalTournament(state, { season: state.season, seed: state.seed });
+    state.national.current = t;
+    state.national.lastCallup = { season: state.season, year: info.year, kind: info.kind, name: info.name, shortName: info.shortName, calledUp: true, ovr: state.pro.ovr };
+    return {
+      ...info, nationId, calledUp: true, ovr: state.pro.ovr, minOvr: NATIONAL_MIN_OVR,
+      group: t?.userGroup ?? null,
+      rivals: t ? t.groups[t.userGroup].filter((id) => id !== nationId).map((id) => NATIONS[id].name) : [],
+      tournamentId: t?.id ?? null,
+    };
+  }
+  state.national.lastCallup = { season: state.season, year: info.year, kind: info.kind, name: info.name, shortName: info.shortName, calledUp: false, ovr: state.pro.ovr };
+  addNews(state, {
+    type: 'story', tag: 'National team',
+    title: `${nation.name} name their ${info.name} ${info.year} squad`,
+    text: `${state.pro.name} is not in the squad this time. A call-up needs ${NATIONAL_MIN_OVR} OVR; you finished the season on ${state.pro.ovr}.`,
+  });
+  return { ...info, nationId, calledUp: false, ovr: state.pro.ovr, minOvr: NATIONAL_MIN_OVR, group: null, rivals: [], tournamentId: null };
 }
 
 export function finishCareerSeason(state) {
@@ -684,8 +843,8 @@ export function finishCareerSeason(state) {
   if (targetMet) {
     extraSP += 3;
     state.development.skillPoints += 3;
-    state.ratings.reputation = clamp(state.ratings.reputation + 5, 0, 100);
-    state.ratings.fans = clamp(state.ratings.fans + 5, 0, 100);
+    state.ratings.reputation = clamp(state.ratings.reputation + 15, 0, CAREER_FAME_MAX);
+    state.ratings.fans = clamp(state.ratings.fans + 15, 0, CAREER_FAME_MAX);
   }
   if (stats.apps >= 6 && (avg >= 7.15 || targetMet) && state.pro.potential < 95) {
     potentialGain = 1;
@@ -699,6 +858,12 @@ export function finishCareerSeason(state) {
   const teamPOTY = stats.apps >= 6 && avg >= 7.25;
   const champion = pos === 1;
   const awards = { goldenBoot, teamPOTY, champion, topScorer: allScorers[0] ?? null };
+
+  // The Ballon d'Or vote and the international summer come before contract
+  // offers: winning the Ballon d'Or changes reputation and fan love.
+  const ballonDor = resolveBallonDor(state, { avg, contributions, goldenBoot, teamPOTY, champion });
+  awards.ballonDor = ballonDor;
+  const international = resolveInternationalSummer(state);
 
   const seasonSummary = {
     season: state.season, position: pos, points: row.pts, avgRating: round1(avg), contributions, targetMet, awards,
@@ -714,6 +879,8 @@ export function finishCareerSeason(state) {
 
   if (goldenBoot) verdict += ` You share the Golden Boot with ${topGoals} goal${topGoals === 1 ? '' : 's'}.`;
   if (teamPOTY) verdict += ' Your team-mates voted you Player of the Season.';
+  if (ballonDor.won) verdict += ' And the Ballon d\'Or is yours.';
+  else if (ballonDor.contender) verdict += ` You were a Ballon d'Or contender and finished ${ordinal(ballonDor.rank)}.`;
 
   const review = {
     season: state.season,
@@ -723,7 +890,7 @@ export function finishCareerSeason(state) {
     gf: row.gf, ga: row.ga, gd: row.gd,
     championId, championName: CLUBS[championId].name,
     avgRating: round1(avg), contributions, targetMet, target: { ...target },
-    extraSP, potentialGain, awards, offers,
+    extraSP, potentialGain, awards, offers, ballonDor, international,
     rival: {
       playerId: getRivalPlayer(state).id, name: getRivalPlayer(state).name,
       goals: state.rivalStats.season.goals, assists: state.rivalStats.season.assists,
@@ -745,6 +912,7 @@ export function finishCareerSeason(state) {
     season: state.season, clubId: state.pro.clubId, position: pos, points: row.pts,
     goals: stats.goals, assists: stats.assists, avgRating: round1(avg),
     championId, targetMet, awards, rivalEdge,
+    ballonDor: ballonDor.won, calledUp: !!international?.calledUp,
   });
   addNews(state, {
     type: 'season', tag: 'Season Review',
@@ -757,6 +925,15 @@ export function finishCareerSeason(state) {
 /** Accept an offer (or stay) and roll into the next season. */
 export function startNextCareerSeason(state, chosenClubId = null) {
   if (state.status !== 'season-end') return false;
+  const nat = state.national?.current;
+  // International duty comes first: finish the tournament before signing.
+  if (nat && nat.status === 'active') return false;
+  if (nat && nat.status === 'done') {
+    if (!Array.isArray(state.national.history)) state.national.history = [];
+    state.national.history.unshift(summarizeNationalTournament(nat));
+    if (state.national.history.length > 20) state.national.history.length = 20;
+    state.national.current = null;
+  }
   const oldReview = state.seasonReview;
   const origin = getOrigin(state);
   const currentClubId = state.pro.clubId;
@@ -770,15 +947,15 @@ export function startNextCareerSeason(state, chosenClubId = null) {
     state.pro.number = pickProNumber(chosenClubId, state.pro.position);
     state.pro.wage = offer.wage;
     moved = true;
-    state.ratings.fans = clamp(Math.max(12, state.ratings.fans * 0.4), 8, 60);
-    state.ratings.reputation = clamp(state.ratings.reputation + (newClub.prestige > CLUBS[currentClubId].prestige ? 4 : 1), 0, 100);
+    state.ratings.fans = clamp(Math.max(120, state.ratings.fans * 0.4), 80, 600);
+    state.ratings.reputation = clamp(state.ratings.reputation + (newClub.prestige > CLUBS[currentClubId].prestige ? 40 : 10), 0, CAREER_FAME_MAX);
     addNews(state, {
       type: 'transfer', tag: 'Transfer Complete',
       title: `${state.pro.name} signs for ${newClub.name}`,
       text: `A new chapter begins at ${newClub.stadium}. ${offer.reason} Shirt number ${state.pro.number} is waiting.`,
     });
   } else {
-    state.ratings.fans = clamp(state.ratings.fans + 4, 0, 100);
+    state.ratings.fans = clamp(state.ratings.fans + 12, 0, CAREER_FAME_MAX);
     addNews(state, {
       type: 'transfer', tag: 'Staying Put',
       title: `${state.pro.name} commits to ${CLUBS[currentClubId].shortName}`,

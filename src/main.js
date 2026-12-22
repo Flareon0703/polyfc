@@ -19,6 +19,9 @@ import {
   upgradeProAttribute, startNextCareerSeason,
 } from './engine/career.js';
 import {
+  getNationalMatchSetup, simulateNationalMatch, finalizeNationalRound, nationalVenue,
+} from './engine/national.js';
+import {
   createWorldCupState, getWorldCupMatchSetup, simulateWorldCupMatch, finalizeWorldCupRound, upgradeSquadAttribute,
 } from './engine/worldcup.js';
 import { homeScreen, freeplaySetupScreen, freeplayState } from './ui/home.js';
@@ -28,6 +31,7 @@ import {
 import {
   careerSetupScreen, careerHub, careerReviewBody, careerSeasonBody, careerDecisionBody, randomProName,
 } from './ui/career.js';
+import { nationalReviewBody } from './ui/national.js';
 import {
   worldcupSetupScreen, worldcupHub, worldcupReviewBody, worldcupPlayerModal,
 } from './ui/worldcup.js';
@@ -49,7 +53,7 @@ const app = {
     modal: null,
     mgrDraft: { name: '', archetypeId: 'motivator', clubId: 'redhaven' },
     mgrReplace: false,
-    careerDraft: { name: '', position: 'ST', originId: 'dockyard', styleId: ORIGINS.dockyard.recommendedStyle, clubId: 'redhaven' },
+    careerDraft: { name: '', position: 'ST', originId: 'dockyard', styleId: ORIGINS.dockyard.recommendedStyle, clubId: 'redhaven', nationId: 'england' },
     carReplace: false,
     wcNationId: 'england',
     freeplayResult: null,
@@ -202,6 +206,7 @@ function modalHtml() {
     case 'career-review': body = careerReviewBody(app, md.review); break;
     case 'career-decision': body = careerDecisionBody(app, md.pending, md.outcome); break;
     case 'career-season': body = careerSeasonBody(app, md.review); break;
+    case 'national-review': body = nationalReviewBody(app, md.review); break;
     case 'worldcup-review': body = worldcupReviewBody(app, md.review); break;
     case 'worldcup-player': body = worldcupPlayerModal(app, md.playerId); break;
     case 'pause': body = pauseModalBody(app); break;
@@ -377,6 +382,29 @@ function startCareerLive() {
   });
 }
 
+function startNationalLive() {
+  const st = app.save.career;
+  const setup = st ? getNationalMatchSetup(st) : null;
+  if (!setup) return;
+  const info = setup.info;
+  const t = setup.tournament;
+  launchMatch({
+    mode: 'national',
+    userTeam: baseNationTeam(t.nationId, setup.userLineup),
+    oppTeam: baseNationTeam(info.oppId, setup.oppLineup),
+    minutes: app.save.settings.matchMinutes ?? 4,
+    difficultyId: 'pro',
+    preset: 'authentic',
+    userControl: 'pro',
+    userIsHome: info.isHome,
+    rivalryName: null,
+    seed: ((st.seed * 23 + t.year * 7 + t.record.played * 101 + 19) >>> 0),
+    label: `Player Career · ${t.name} ${t.year} · ${info.roundLabel} · ${info.label}`,
+    meta: { fixtureId: info.fixture.id, national: true, venue: nationalVenue(t) },
+    proPosLabel: st.pro.posLabel ?? POSITIONS[st.pro.position]?.label ?? st.pro.role,
+  });
+}
+
 function startWorldCupLive() {
   const st = app.save.worldCup;
   if (!st || st.status !== 'active') return;
@@ -469,6 +497,17 @@ function finalizeLive() {
     return;
   }
 
+  if (m.mode === 'national') {
+    const st = app.save.career;
+    const rev = st ? finalizeNationalRound(st, base) : null;
+    persist();
+    leaveMatch('career');
+    app.ui.tab = 'nation';
+    if (rev) openModal({ type: 'national-review', review: rev });
+    render();
+    return;
+  }
+
   if (m.mode === 'worldcup') {
     const st = app.save.worldCup;
     const rev = st ? finalizeWorldCupRound(st, base) : null;
@@ -530,6 +569,16 @@ function forfeitMatch() {
     if (rev) openModal({ type: 'career-review', review: rev });
     app.sfx.whistle(true);
     render();
+  } else if (m.mode === 'national' && app.save.career?.national?.current?.status === 'active') {
+    const st = app.save.career;
+    const res = simulateNationalMatch(st);
+    const rev = res ? finalizeNationalRound(st, res) : null;
+    persist();
+    leaveMatch('career');
+    app.ui.tab = 'nation';
+    if (rev) openModal({ type: 'national-review', review: rev });
+    app.sfx.whistle(true);
+    render();
   } else if (m.mode === 'worldcup' && app.save.worldCup?.status === 'active') {
     const st = app.save.worldCup;
     const res = simulateWorldCupMatch(st);
@@ -576,7 +625,9 @@ function processEvents(evs) {
         if (ev.opening) {
           const venue = m.mode === 'worldcup'
             ? 'World Cup Stadium'
-            : CLUBS[m.isHome ? m.userClub.id : m.oppClub.id].stadium;
+            : m.mode === 'national'
+              ? (m.meta.venue ?? 'National Stadium')
+              : CLUBS[m.isHome ? m.userClub.id : m.oppClub.id].stadium;
           showBanner(app, 'KICK-OFF', 'kick', 1300, `${userS} vs ${oppS} · ${venue} · ${m.preset?.name ?? 'Authentic'}`);
           addCommentary(app, `${userS} vs ${oppS} — we are under way at ${venue}.`, 'info');
           m.lastCmAt = now;
@@ -926,7 +977,7 @@ function handleAction(action, el, e) {
       ui.screen = 'career'; ui.tab = 'overview'; ui.modal = null; save.lastMode = 'career'; persist(); app.sfx.confirm(); render();
       break;
     case 'new-career':
-      ui.careerDraft = { name: '', position: 'ST', originId: 'dockyard', styleId: ORIGINS.dockyard.recommendedStyle, clubId: 'redhaven' };
+      ui.careerDraft = { name: '', position: 'ST', originId: 'dockyard', styleId: ORIGINS.dockyard.recommendedStyle, clubId: 'redhaven', nationId: 'england' };
       ui.carReplace = !!save.career;
       ui.screen = 'career-setup'; ui.modal = null; app.sfx.click(); render();
       break;
@@ -953,12 +1004,16 @@ function handleAction(action, el, e) {
     case 'car-club':
       ui.careerDraft.clubId = el.dataset.club; app.sfx.click(); render();
       break;
+    case 'car-nation':
+      if (NATIONS[el.dataset.id]) { ui.careerDraft.nationId = el.dataset.id; app.sfx.click(); render(); }
+      break;
     case 'start-career': {
       const d = ui.careerDraft;
       const name = (d.name ?? '').trim();
       if (name.length < 2) { showToast('Give your player a name first (2+ letters).', false); break; }
       const st = createCareerState({
         name, position: d.position, originId: d.originId, styleId: d.styleId, clubId: d.clubId,
+        nationId: NATIONS[d.nationId] ? d.nationId : 'england',
         seed: (Date.now() % 90000) + 23,
       });
       save.career = st; save.lastMode = 'career'; ui.carReplace = false; persist();
@@ -1012,7 +1067,30 @@ function handleAction(action, el, e) {
       const ok = startNextCareerSeason(st, clubId);
       if (ok) {
         persist(); ui.modal = null; ui.tab = 'overview'; app.sfx.confirm(); render();
-      } else app.sfx.back();
+      } else {
+        app.sfx.back();
+        const nat = st.national?.current;
+        if (nat?.status === 'active') showToast(`Finish the ${nat.shortName} ${nat.year} with ${NATIONS[st.nationId]?.shortName ?? 'your nation'} first.`, false);
+      }
+      break;
+    }
+    case 'car-national-go':
+      if (!save.career) break;
+      ui.modal = null; ui.tab = 'nation'; app.sfx.click(); render();
+      break;
+    case 'nat-play':
+      app.sfx.confirm(); startNationalLive();
+      break;
+    case 'nat-sim': {
+      const st = save.career;
+      if (!st || st.national?.current?.status !== 'active') break;
+      const res = simulateNationalMatch(st);
+      const rev = res ? finalizeNationalRound(st, res) : null;
+      if (rev) {
+        persist(); ui.tab = 'nation';
+        openModal({ type: 'national-review', review: rev });
+        app.sfx.whistle(false); render();
+      }
       break;
     }
 
@@ -1152,6 +1230,12 @@ function handleAction(action, el, e) {
         const st = save.career;
         if (st && st.pendingDecision) ui.modal = { type: 'career-decision', pending: st.pendingDecision };
         else if (st && st.status === 'season-end' && st.seasonReview) ui.modal = { type: 'career-season', review: st.seasonReview };
+        else ui.modal = null;
+      } else if (md.type === 'national-review') {
+        const st = save.career;
+        const nat = st?.national?.current;
+        // After the final national match the contract offers open.
+        if (nat?.status === 'done' && st.status === 'season-end' && st.seasonReview) ui.modal = { type: 'career-season', review: st.seasonReview };
         else ui.modal = null;
       } else ui.modal = null;
       app.sfx.click(); render();
