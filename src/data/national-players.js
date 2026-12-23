@@ -1,8 +1,9 @@
 // Real national-team squads for all 48 nations (as of December 2026).
 // Each nation lists 10 players: 2 goalkeepers, 3 defenders, 3 midfielders and
-// 2 forwards, as [name, role, shirt number]. The squad builder in
-// src/engine/worldcup.js turns these into playable players with attributes
-// derived from the nation's rating, so every national team keeps its balance.
+// 2 forwards, as [name, role, shirt number]. NATIONAL_STARS names the star
+// player of each squad. The squad builder in src/engine/worldcup.js turns
+// these into playable players with attributes derived from the nation's
+// rating, so every national team keeps its balance.
 
 export const NATIONAL_PLAYERS = {
   // ---- UEFA ---------------------------------------------------------------
@@ -306,4 +307,24 @@ export const NATIONAL_PLAYERS = {
   ],
 };
 
-export default NATIONAL_PLAYERS;
+// The star player of each nation: the best-rated player in its squad.
+export const NATIONAL_STARS = {
+  // UEFA
+  england: 'Jude Bellingham', france: 'Kylian Mbappé', spain: 'Lamine Yamal', portugal: 'Vitinha',
+  germany: 'Florian Wirtz', italy: 'Gianluigi Donnarumma', netherlands: 'Virgil van Dijk', ireland: 'Caoimhín Kelleher',
+  // CONMEBOL
+  brazil: 'Vinicius Junior', argentina: 'Lionel Messi', colombia: 'Daniel Muñoz', uruguay: 'Federico Valverde',
+  chile: 'Ben Brereton Díaz', ecuador: 'Moisés Caicedo', peru: 'Gianluca Lapadula', paraguay: 'Julio Enciso',
+  // CAF
+  morocco: 'Achraf Hakimi', senegal: 'Kalidou Koulibaly', ivorycoast: 'Amad Diallo', nigeria: 'Ademola Lookman',
+  cameroon: 'Bryan Mbeumo', egypt: 'Mohamed Salah', ghana: 'Antoine Semenyo', algeria: 'Mohamed Amoura',
+  // AFC
+  japan: 'Takefusa Kubo', southkorea: 'Son Heung-min', iran: 'Mehdi Taremi', australia: 'Harry Souttar',
+  saudi: 'Salem Al-Dawsari', qatar: 'Akram Afif', uzbekistan: 'Abdukodir Khusanov', iraq: 'Ali Al-Hamadi',
+  // CONCACAF
+  mexico: 'Edson Álvarez', usa: 'Christian Pulisic', jamaica: 'Leon Bailey', canada: 'Alphonso Davies',
+  costa_rica: 'Keylor Navas', panama: 'Adalberto Carrasquilla', honduras: 'Luis Palma', elsalvador: 'Brayan Gil',
+  // OFC
+  newzealand: 'Chris Wood', fiji: 'Roy Krishna', newcaledonia: 'Willy Read', papua_new_guinea: 'Tommy Semmy',
+  tahiti: 'Teaonui Tehau', solomon_islands: 'Raphael Lea’i', vanuatu: 'John Alick', samoa: 'Michael Tumua Leo',
+};

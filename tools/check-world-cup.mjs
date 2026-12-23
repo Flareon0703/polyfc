@@ -3,6 +3,7 @@
 // save validation. Run: node tools/check-world-cup.mjs
 
 import { NATIONS, NATION_ORDER } from '../src/data/nations.js';
+import { NATIONAL_STARS } from '../src/data/national-players.js';
 import { getTeam } from '../src/data/teams.js';
 import { ATTRIBUTE_KEYS, computeOvr } from '../src/data/players.js';
 import { getStyleEngine } from '../src/data/playstyles.js';
@@ -49,6 +50,7 @@ for (const id of NATION_ORDER) {
   const stars = sq.filter((p) => p.isMarquee);
   eq(stars.length, 1, `${id} squad has one star`);
   eq(stars[0]?.ovr, Math.max(...sq.map((p) => p.ovr)), `${id} star has the best OVR`);
+  eq(stars[0]?.name, NATIONAL_STARS[id], `${id} star is the named star player`);
   const starters = W.getWorldCupStarters({ nationId: id, squad: sq });
   eq(starters.length, 7, `${id} starting VII size`);
   const sRoles = starters.reduce((m, p) => { m[p.role] = (m[p.role] ?? 0) + 1; return m; }, {});
@@ -472,6 +474,7 @@ section('Save validation');
     ['bad record', { record: { ...good.record, played: 'one' } }],
     ['bad finish', { userFinish: 'winner' }],
     ['bad champion', { champion: 'atlantis' }],
+    ['old fictional player id', { squad: [{ ...good.squad[0], id: 'england-marcus-kane', name: 'Marcus Kane' }, ...good.squad.slice(1)] }],
   ]) {
     store[S.SAVE_KEY] = JSON.stringify({ ...base, worldCup: { ...good, ...patch } });
     eq(S.loadSave().worldCup, null, `${label} worldCup is dropped`);

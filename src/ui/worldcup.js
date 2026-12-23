@@ -67,7 +67,7 @@ export function worldcupSetupScreen(app) {
             </div>
           </div>
           <p class="job-motto">“${esc(nation.motto)}”</p>
-          ${marquee.length ? `<div class="job-box"><div class="job-box-label">${icon('star', 13)} Star player${marquee.length > 1 ? 's' : ''}</div><p>${marquee.map((p) => `${esc(p.name)} (${p.ovr} OVR)`).join(' · ')}</p></div>` : ''}
+          ${marquee.length ? `<div class="job-box"><div class="job-box-label">${icon('star', 13)} Star player</div><p>${marquee.map((p) => `${esc(p.name)} (${p.ovr} OVR)`).join(' · ')}</p></div>` : ''}
           <div class="wc-format">
             <div><span class="wc-step">1</span><div><b>Group stage</b><small>3 matches. Top two in each group reach the quarter-finals.</small></div></div>
             <div><span class="wc-step">2</span><div><b>Knockouts</b><small>Quarter-final, semi-final, final. Draws go to penalties.</small></div></div>

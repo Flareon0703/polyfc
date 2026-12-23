@@ -2,7 +2,7 @@
 
 import { NATIONS } from './data/nations.js';
 import { CLUBS, CLUB_IDS, LEGACY_CLUB_MAP } from './data/clubs.js';
-import { ATTRIBUTE_KEYS } from './data/players.js';
+import { ATTRIBUTE_KEYS, getPlayerById } from './data/players.js';
 import { WC_START_AP } from './engine/worldcup.js';
 import { FAME_MAX as CAREER_FAME_MAX } from './engine/national.js';
 
@@ -123,9 +123,12 @@ function isValidWorldCup(wc) {
   if (!wc.fixtures.every((f) => f && typeof f.id === 'string' && typeof f.stage === 'string'
     && !!NATIONS[f.home] && !!NATIONS[f.away] && typeof f.played === 'boolean')) return false;
   if (!Array.isArray(wc.squad) || wc.squad.length < 7 || wc.squad.length > 14) return false;
+  // Only real national-squad players belong in a saved World Cup. Older saves
+  // with fictional squad players are dropped instead of mixed with real ones.
+  const squadPrefix = `nat-${wc.nationId}-`;
   const playerIds = new Set();
   for (const p of wc.squad) {
-    if (!p || typeof p.id !== 'string' || !p.id || playerIds.has(p.id) || typeof p.name !== 'string') return false;
+    if (!p || typeof p.id !== 'string' || !p.id.startsWith(squadPrefix) || playerIds.has(p.id) || typeof p.name !== 'string') return false;
     playerIds.add(p.id);
     if (!WC_ROLES.includes(p.role) || typeof p.ovr !== 'number' || !Number.isFinite(p.ovr)) return false;
     if (!p.attrs || typeof p.attrs !== 'object') return false;
@@ -161,6 +164,26 @@ function migrateLegacyClubIds(node, depth = 0) {
   }
   if (mapped && typeof node.clubName === 'string') node.clubName = CLUBS[mapped].name;
   if (mappedChampion && typeof node.championName === 'string') node.championName = CLUBS[mappedChampion].name;
+}
+
+// Old saves can hold scorers or player form from the fictional player list.
+// Drop those rows so the Golden Boot race only shows real players.
+function pruneUnknownScorers(map) {
+  if (!map || typeof map !== 'object') return {};
+  const out = {};
+  for (const [id, s] of Object.entries(map)) {
+    if (id === 'pro' || getPlayerById(id)) out[id] = s;
+  }
+  return out;
+}
+
+function pruneUnknownPlayers(map) {
+  if (!map || typeof map !== 'object') return {};
+  const out = {};
+  for (const [id, s] of Object.entries(map)) {
+    if (getPlayerById(id)) out[id] = s;
+  }
+  return out;
 }
 
 export function defaultSave() {
@@ -208,7 +231,12 @@ export function loadSave() {
     }
     if (out.manager && (!Array.isArray(out.manager.fixtures) || !out.manager.ratings || typeof out.manager.ratings.board !== 'number'
       || !CLUBS[out.manager.clubId] || !out.manager.fixtures.every((f) => f && CLUBS[f.home] && CLUBS[f.away]))) out.manager = null;
+    if (out.manager) {
+      out.manager.scorers = pruneUnknownScorers(out.manager.scorers);
+      out.manager.playerDyn = pruneUnknownPlayers(out.manager.playerDyn);
+    }
     out.career = out.career ? normalizeCareer(out.career) : null;
+    if (out.career) out.career.scorers = pruneUnknownScorers(out.career.scorers);
     if (out.worldCup) {
       if (!isValidWorldCup(out.worldCup)) {
         out.worldCup = null;
