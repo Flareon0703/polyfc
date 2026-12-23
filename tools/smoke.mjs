@@ -45,7 +45,7 @@ function runAI(userClub, oppClub, seed, minutes = 4, difficulty = 'pro') {
 
 function testMatch() {
   console.log('--- AI vs AI matches ---');
-  const pairs = [['northbridge', 'kingsmoor'], ['redhaven', 'solaris'], ['ironvale', 'verdant'], ['meridian', 'blackwater'], ['kingsmoor', 'blackwater'], ['blackwater', 'northbridge']];
+  const pairs = [['bayern', 'man-utd'], ['liverpool', 'real-madrid'], ['dortmund', 'arsenal'], ['tottenham', 'barcelona'], ['man-utd', 'barcelona'], ['barcelona', 'bayern']];
   for (let i = 0; i < pairs.length; i++) {
     for (let seed = 1; seed <= 2; seed++) {
       const r = runAI(pairs[i][0], pairs[i][1], seed * 7 + i);
@@ -58,7 +58,7 @@ function testMatch() {
     }
   }
   // One full sample with events listing
-  const r = runAI('northbridge', 'redhaven', 42);
+  const r = runAI('bayern', 'liverpool', 42);
   const goals = r.eng.events.filter((e) => e.type === 'goal');
   console.log('Sample timeline:', r.eng.events.filter((e) => ['goal', 'save', 'corner', 'post', 'halftime', 'fulltime'].includes(e.type)).map((e) => e.type === 'goal' ? `GOAL ${e.minute}' ${e.scorerName} (${e.assistName ?? '-'}) ${e.score.join('-')}` : e.type === 'save' ? `save ${e.catch ? 'catch' : 'parry'}` : e.type).join(' | '));
   console.log('Goals sample:', JSON.stringify(goals.slice(0, 3)));
@@ -69,7 +69,7 @@ function testMatch() {
 function testUserControls() {
   console.log('--- User-controlled match (team mode) ---');
   const eng = new MatchEngine({
-    userTeam: teamConfig('northbridge'), oppTeam: teamConfig('blackwater'), minutes: 2,
+    userTeam: teamConfig('bayern'), oppTeam: teamConfig('barcelona'), minutes: 2,
     difficultyId: 'pro', difficulty: DIFFICULTIES.pro, userControl: 'team', userIsHome: true, seed: 5,
   });
   const dt = 1 / 60;
@@ -87,7 +87,7 @@ function testUserControls() {
   console.log('team mode result', eng.teams[0].score, '-', eng.teams[1].score, 'phase', eng.phase, 'bad', bad, 'stats', JSON.stringify(eng.getMatchStats()));
 
   console.log('--- Pro career match (pro mode) ---');
-  const st = C.createCareerState({ name: 'Test Pro', position: 'ST', originId: 'dockyard', styleId: 'press', clubId: 'redhaven', seed: 3 });
+  const st = C.createCareerState({ name: 'Test Pro', position: 'ST', originId: 'dockyard', styleId: 'press', clubId: 'liverpool', seed: 3 });
   st.ratings.condition = 100;
   const setup = C.getCareerMatchSetup(st);
   const oppClub = setup.info.oppId;
@@ -131,7 +131,7 @@ function extractResult(eng, info, isHome, userClubId, oppClubId) {
 
 function testManager() {
   console.log('--- Manager mode season ---');
-  const st = M.createManagerState({ managerName: 'Test Boss', archetypeId: 'motivator', clubId: 'redhaven', seed: 11 });
+  const st = M.createManagerState({ managerName: 'Test Boss', archetypeId: 'motivator', clubId: 'liverpool', seed: 11 });
   let steps = 0; let bad = null;
   while (st.status === 'active' && steps < 30) {
     const setup = M.getManagerMatchSetup(st);
@@ -169,7 +169,7 @@ function testManager() {
 
 function testCareer() {
   console.log('--- Career mode season ---');
-  const st = C.createCareerState({ name: 'Rowan Vex', position: 'ST', originId: 'dockyard', styleId: 'press', clubId: 'redhaven', seed: 5 });
+  const st = C.createCareerState({ name: 'Rowan Vex', position: 'ST', originId: 'dockyard', styleId: 'press', clubId: 'liverpool', seed: 5 });
   console.log('Pro:', st.pro.name, 'ovr', st.pro.ovr, 'pot', st.pro.potential, 'attrs', JSON.stringify(st.pro.attrs), 'number', st.pro.number);
   let steps = 0; let bad = null; let livePlayed = 0;
   while (st.status === 'active' && steps < 30) {

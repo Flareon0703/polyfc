@@ -46,9 +46,9 @@ for (const id of NATION_ORDER) {
     ok(p.ovr === computeOvr(p.attrs, p.role), `${id} ${p.name} OVR matches attrs`);
     ok(ATTRIBUTE_KEYS.every((k) => p.attrs[k] >= 25 && p.attrs[k] <= 99), `${id} ${p.name} attrs in range`);
   }
-  for (const mid of n.marqueeIds ?? []) {
-    ok(sq.some((p) => p.id === mid), `${id} squad includes marquee ${mid}`);
-  }
+  const stars = sq.filter((p) => p.isMarquee);
+  eq(stars.length, 1, `${id} squad has one star`);
+  eq(stars[0]?.ovr, Math.max(...sq.map((p) => p.ovr)), `${id} star has the best OVR`);
   const starters = W.getWorldCupStarters({ nationId: id, squad: sq });
   eq(starters.length, 7, `${id} starting VII size`);
   const sRoles = starters.reduce((m, p) => { m[p.role] = (m[p.role] ?? 0) + 1; return m; }, {});
@@ -57,7 +57,7 @@ for (const id of NATION_ORDER) {
   const sq2 = W.buildNationSquad(id);
   eq(JSON.stringify(sq2.map((p) => [p.id, p.name, p.ovr])), JSON.stringify(sq.map((p) => [p.id, p.name, p.ovr])), `${id} squad is deterministic`);
 }
-ok(getTeam('northbridge')?.stadium === 'The Foundry', 'getTeam still resolves clubs');
+ok(getTeam('liverpool')?.stadium === 'Anfield', 'getTeam still resolves clubs');
 
 // ---------------------------------------------------------------------------
 section('Draw and fixtures');

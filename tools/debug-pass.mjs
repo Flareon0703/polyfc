@@ -8,7 +8,7 @@ function teamConfig(clubId) {
   const club = CLUBS[clubId];
   return { clubId, name: club.name, code: club.code, shortName: club.shortName, styleId: club.playstyle, style: getStyleEngine(club.playstyle), players: buildClubLineup(clubId) };
 }
-const eng = new MatchEngine({ userTeam: teamConfig('northbridge'), oppTeam: teamConfig('kingsmoor'), minutes: 4, difficultyId: 'pro', difficulty: DIFFICULTIES.pro, userControl: 'ai', userIsHome: true, seed: 7 });
+const eng = new MatchEngine({ userTeam: teamConfig('bayern'), oppTeam: teamConfig('man-utd'), minutes: 4, difficultyId: 'pro', difficulty: DIFFICULTIES.pro, userControl: 'ai', userIsHome: true, seed: 7 });
 
 const pending = [];
 const origPassTo = eng.passTo.bind(eng);

@@ -115,14 +115,14 @@ export class MatchView {
       this.scene.remove(this.stadium.group);
       this.stadium.dispose();
     }
-    const club = getTeam(clubId) ?? getTeam('kingsmoor');
-    const rival = getTeam(club.rival) ?? getTeam('redhaven');
+    const club = getTeam(clubId) ?? getTeam('man-utd');
+    const rival = getTeam(club.rival) ?? getTeam('liverpool');
     this.stadium = createStadium({ homeClub: club, awayClub: rival });
     this.scene.add(this.stadium.group);
     this.stadiumKey = key;
   }
 
-  setShowcase(clubId = 'kingsmoor') {
+  setShowcase(clubId = 'man-utd') {
     this.clearMatch();
     this.loadStadium(clubId, `show-${clubId}`);
     this.mode = 'showcase';
@@ -159,7 +159,7 @@ export class MatchView {
     // Players
     let seed = Math.floor(Math.random() * 7);
     for (const p of engine.players) {
-      const club = getTeam(p.team.clubId) ?? getTeam('kingsmoor');
+      const club = getTeam(p.team.clubId) ?? getTeam('man-utd');
       const model = createPlayerModel({
         kit: kitFor(club, p.isGK),
         number: p.number,

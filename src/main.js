@@ -51,9 +51,9 @@ const app = {
     screen: 'home',
     tab: 'overview',
     modal: null,
-    mgrDraft: { name: '', archetypeId: 'motivator', clubId: 'redhaven' },
+    mgrDraft: { name: '', archetypeId: 'motivator', clubId: 'liverpool' },
     mgrReplace: false,
-    careerDraft: { name: '', position: 'ST', originId: 'dockyard', styleId: ORIGINS.dockyard.recommendedStyle, clubId: 'redhaven', nationId: 'england' },
+    careerDraft: { name: '', position: 'ST', originId: 'dockyard', styleId: ORIGINS.dockyard.recommendedStyle, clubId: 'liverpool', nationId: 'england' },
     carReplace: false,
     wcNationId: 'england',
     freeplayResult: null,
@@ -128,12 +128,12 @@ function showcaseClub() {
   switch (ui.screen) {
     case 'freeplay-setup': return freeplayState(app).clubId;
     case 'manager-setup': return ui.mgrDraft.clubId;
-    case 'manager': return s.manager?.clubId ?? 'kingsmoor';
+    case 'manager': return s.manager?.clubId ?? 'man-utd';
     case 'career-setup': return ui.careerDraft.clubId;
-    case 'career': return s.career?.pro?.clubId ?? 'kingsmoor';
+    case 'career': return s.career?.pro?.clubId ?? 'man-utd';
     case 'worldcup-setup': return NATIONS[ui.wcNationId] ? ui.wcNationId : 'england';
     case 'worldcup': return s.worldCup?.nationId ?? 'england';
-    default: return s.manager?.status === 'active' || s.manager?.status === 'season-end' ? s.manager.clubId : 'kingsmoor';
+    default: return s.manager?.status === 'active' || s.manager?.status === 'season-end' ? s.manager.clubId : 'man-utd';
   }
 }
 
@@ -886,7 +886,7 @@ function handleAction(action, el, e) {
       ui.screen = 'manager'; ui.tab = 'overview'; ui.modal = null; save.lastMode = 'manager'; persist(); app.sfx.confirm(); render();
       break;
     case 'new-manager':
-      ui.mgrDraft = { name: '', archetypeId: 'motivator', clubId: 'redhaven' };
+      ui.mgrDraft = { name: '', archetypeId: 'motivator', clubId: 'liverpool' };
       ui.mgrReplace = !!save.manager;
       ui.screen = 'manager-setup'; ui.modal = null; app.sfx.click(); render();
       break;
@@ -977,7 +977,7 @@ function handleAction(action, el, e) {
       ui.screen = 'career'; ui.tab = 'overview'; ui.modal = null; save.lastMode = 'career'; persist(); app.sfx.confirm(); render();
       break;
     case 'new-career':
-      ui.careerDraft = { name: '', position: 'ST', originId: 'dockyard', styleId: ORIGINS.dockyard.recommendedStyle, clubId: 'redhaven', nationId: 'england' };
+      ui.careerDraft = { name: '', position: 'ST', originId: 'dockyard', styleId: ORIGINS.dockyard.recommendedStyle, clubId: 'liverpool', nationId: 'england' };
       ui.carReplace = !!save.career;
       ui.screen = 'career-setup'; ui.modal = null; app.sfx.click(); render();
       break;

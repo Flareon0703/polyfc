@@ -4,9 +4,8 @@
 
 import { NATIONS, NATION_ORDER } from '../data/nations.js';
 import { styleEdge } from '../data/playstyles.js';
-import {
-  getPlayerById, computeOvr, clamp as clampAttr, ATTRIBUTE_KEYS, ATTRIBUTE_LABELS,
-} from '../data/players.js';
+import { computeOvr, clamp as clampAttr, ATTRIBUTE_KEYS, ATTRIBUTE_LABELS } from '../data/players.js';
+import { NATIONAL_PLAYERS } from '../data/national-players.js';
 import { buildLineup } from './lineup.js';
 import { simulateMatch } from './league.js';
 import { mulberry32, hashSeed, shuffle, clamp, uid } from './rng.js';
@@ -125,39 +124,72 @@ function makeNationPlayer(nation, role, index, target, number, rng, used) {
   };
 }
 
-/** Build the 10-player World Cup squad for a nation (marquee stars + generated). */
+// Real national-team players keep the squad shape: the role targets give each
+// player a rating near the nation's rating, with a stable small jitter per player.
+function makeRealNationPlayer(nation, entry, index, roleIndex) {
+  const [name, role, number] = entry;
+  const target = nation.rating + (ROLE_TARGETS[role]?.[roleIndex] ?? 0);
+  const offsets = ROLE_OFFSETS[role];
+  const rng = mulberry32(hashSeed(`polyfc-nation-player-${nation.id}-${index}`));
+  const attrs = {};
+  for (const key of ATTRIBUTE_KEYS) {
+    attrs[key] = Math.round(clamp(target + offsets[key] + (rng() * 6 - 3), 30, 95));
+  }
+  const pos = role === 'MID' ? 'CM' : role === 'FWD' ? (number % 2 === 0 ? 'W' : 'ST') : role;
+  return {
+    id: `nat-${nation.id}-${index}`,
+    name,
+    number,
+    role,
+    pos,
+    attrs,
+    ovr: computeOvr(attrs, role),
+    isMarquee: false,
+    isPro: false,
+    nationId: nation.id,
+  };
+}
+
+/** Build the 10-player World Cup squad for a nation (real squad, generated fallback). */
 export function buildNationSquad(nationId) {
   const nation = NATIONS[nationId];
   if (!nation) return [];
-  const rng = mulberry32(hashSeed(`polyfc-nation-squad-${nationId}`));
-  const squad = [];
-  const usedNames = new Set();
-  const usedNumbers = new Set();
+  const roster = NATIONAL_PLAYERS[nationId];
+  let squad;
 
-  for (const id of nation.marqueeIds ?? []) {
-    const src = getPlayerById(id);
-    if (!src) continue;
-    squad.push({
-      id: src.id, name: src.name, number: src.number, role: src.role, pos: src.pos,
-      attrs: { ...src.attrs }, ovr: computeOvr(src.attrs, src.role),
-      isMarquee: true, isPro: false, nationId: nation.id,
+  if (Array.isArray(roster) && roster.length) {
+    const roleIndex = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
+    squad = roster.map((entry, i) => {
+      const role = entry[1];
+      const idx = roleIndex[role] ?? 0;
+      roleIndex[role] = idx + 1;
+      return makeRealNationPlayer(nation, entry, i, idx);
     });
-    usedNames.add(src.name);
-    usedNumbers.add(src.number);
-  }
-
-  for (const role of WC_ROLE_ORDER) {
-    const have = squad.filter((p) => p.role === role).length;
-    const need = Math.max(0, ROLE_COUNTS[role] - have);
-    const targets = ROLE_TARGETS[role].slice(0, need);
-    for (let i = 0; i < need; i++) {
-      const number = NUMBER_POOLS[role].find((n) => !usedNumbers.has(n)) ?? (20 + squad.length);
-      usedNumbers.add(number);
-      squad.push(makeNationPlayer(nation, role, i, nation.rating + targets[i], number, rng, usedNames));
+  } else {
+    // Nations without real squad data get a generated squad.
+    const rng = mulberry32(hashSeed(`polyfc-nation-squad-${nationId}`));
+    const usedNames = new Set();
+    const usedNumbers = new Set();
+    squad = [];
+    for (const role of WC_ROLE_ORDER) {
+      const need = ROLE_COUNTS[role];
+      for (let i = 0; i < need; i++) {
+        const number = NUMBER_POOLS[role].find((n) => !usedNumbers.has(n)) ?? (20 + squad.length);
+        usedNumbers.add(number);
+        squad.push(makeNationPlayer(nation, role, i, nation.rating + ROLE_TARGETS[role][i], number, rng, usedNames));
+      }
     }
   }
 
   squad.sort((a, b) => WC_ROLE_ORDER.indexOf(a.role) - WC_ROLE_ORDER.indexOf(b.role) || b.ovr - a.ovr || a.id.localeCompare(b.id));
+
+  // The best-rated player is the squad star. Attackers win ties.
+  let star = squad[0] ?? null;
+  for (const p of squad) {
+    const roleDiff = WC_ROLE_ORDER.indexOf(p.role) - WC_ROLE_ORDER.indexOf(star.role);
+    if (p.ovr > star.ovr || (p.ovr === star.ovr && (roleDiff > 0 || (roleDiff === 0 && p.id.localeCompare(star.id) < 0)))) star = p;
+  }
+  if (star) star.isMarquee = true;
   return squad;
 }
 

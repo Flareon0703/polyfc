@@ -46,8 +46,8 @@ export const BALLON_DOR = {
 };
 
 export const BALLON_RIVALS = [
-  'rafael-vela', 'marcus-kane', 'julian-crest', 'callum-shore',
-  'imani-okafor', 'kofi-mensah', 'zeke-navarro', 'danny-ashcroft',
+  'real-madrid-mbappe', 'liverpool-van-dijk', 'barcelona-lamine-yamal', 'bayern-kimmich',
+  'arsenal-odegaard', 'man-utd-bruno-fernandes', 'dortmund-guirassy', 'tottenham-kudus',
 ];
 
 function round1(v) {
@@ -177,7 +177,7 @@ export function createCareerState({ name, position, originId, styleId, clubId, n
     addNews(state, {
       type: 'story', tag: 'Bold Move',
       title: `Shock move: ${pro.name} joins ${club.shortName}`,
-      text: `${pro.name} has signed for ${club.shortName} — the club of personal rival ${rival.name}. The dressing room will be fascinating. ${rival.name} has already welcomed the new arrival with a raised eyebrow and a very firm handshake.`,
+      text: `${pro.name} has signed for ${club.shortName} — the club of personal rival ${rival.name}. The dressing room will be fascinating. You will share a training pitch with ${rival.name} every day.`,
     });
   } else if (clubId === origin.homeClub) {
     addNews(state, {

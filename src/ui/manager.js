@@ -46,7 +46,7 @@ function attrsBlock(attrs) {
 
 export function managerSetupScreen(app) {
   const draft = app.ui.mgrDraft;
-  const club = CLUBS[draft.clubId] ?? CLUBS.redhaven;
+  const club = CLUBS[draft.clubId] ?? CLUBS.liverpool;
   const arch = MANAGER_ARCHETYPES[draft.archetypeId] ?? MANAGER_ARCHETYPES.motivator;
   const style = PLAYSTYLES[club.playstyle];
   const star = getMarqueeForClub(club.id);
@@ -133,7 +133,7 @@ export function managerSetupScreen(app) {
           ${star ? `<div class="job-star">
             <div class="job-box-label">${icon('star', 14)} Dressing-room leader</div>
             <b>${esc(star.name)} <span>#${star.number} · ${esc(star.trait)} · ${star.ovr} OVR</span></b>
-            <p>“${esc(star.quote)}”</p>
+            ${star.quote ? `<p>“${esc(star.quote)}”</p>` : ''}
           </div>` : ''}
           <div class="job-box">
             <div class="job-box-label">${icon('swords', 14)} ${esc(rivalry?.name ?? 'Rivalry')}</div>

@@ -12,7 +12,7 @@ export const PLAYSTYLES = {
     tagline: 'Win it high. Never let them breathe.',
     description:
       'Sprint harder, squeeze the pitch and turn mistakes into instant chances. The press drains legs, so squad fitness matters.',
-    dna: ['northbridge', 'meridian'],
+    dna: ['liverpool', 'bayern'],
     beats: ['tikitaka', 'wing'],
     losesTo: ['counter', 'total'],
     boosts: ['physical', 'pace'],
@@ -38,7 +38,7 @@ export const PLAYSTYLES = {
     tagline: 'Short passes. Total control.',
     description:
       'Patient build-up and constant support angles. Your players keep the ball, pull opponents out of shape and wait for the perfect opening.',
-    dna: ['kingsmoor'],
+    dna: ['barcelona', 'arsenal'],
     beats: ['lowblock', 'counter'],
     losesTo: ['press', 'wing'],
     boosts: ['passing', 'dribbling'],
@@ -64,7 +64,7 @@ export const PLAYSTYLES = {
     tagline: 'Sit tight. Strike like lightning.',
     description:
       'Absorb pressure in a compact block, then release fast forwards with direct, vertical passes before the opponent can recover.',
-    dna: ['blackwater'],
+    dna: ['dortmund'],
     beats: ['press', 'total'],
     losesTo: ['tikitaka', 'lowblock'],
     boosts: ['pace', 'shooting'],
@@ -90,7 +90,7 @@ export const PLAYSTYLES = {
     tagline: 'Stretch them wide. Whipped in. Headed home.',
     description:
       'Get the ball into wide areas quickly, isolate defenders and flood the box with crosses for your forwards.',
-    dna: ['redhaven', 'solaris'],
+    dna: ['man-utd', 'tottenham'],
     beats: ['tikitaka', 'lowblock'],
     losesTo: ['press', 'total'],
     boosts: ['dribbling', 'pace'],
@@ -116,7 +116,7 @@ export const PLAYSTYLES = {
     tagline: 'Everyone attacks. Everyone defends. Everyone moves.',
     description:
       'Fluid rotations, packed midfield triangles and fearless pressing. A high-IQ style that asks for fitness and togetherness.',
-    dna: ['verdant'],
+    dna: ['real-madrid'],
     beats: ['press', 'lowblock'],
     losesTo: ['counter', 'wing'],
     boosts: ['passing', 'physical'],
@@ -142,7 +142,7 @@ export const PLAYSTYLES = {
     tagline: 'Two banks of steel. Nothing gets through.',
     description:
       'Drop deep, stay compact and defend the box with numbers. Win it back, then break with long, direct balls behind the defence.',
-    dna: ['ironvale'],
+    dna: [],
     beats: ['counter', 'total'],
     losesTo: ['tikitaka', 'wing'],
     boosts: ['defending', 'physical'],

@@ -36,7 +36,7 @@ function approx(a, b, label) {
   return ok(Math.abs(a - b) < 0.06, `${label} (got ${a}, want ~${b})`);
 }
 
-const NEW_CAREER = { name: 'Test Pro', position: 'ST', originId: 'dockyard', styleId: 'press', clubId: 'redhaven', seed: 777 };
+const NEW_CAREER = { name: 'Test Pro', position: 'ST', originId: 'dockyard', styleId: 'press', clubId: 'liverpool', seed: 777 };
 
 // ---------------------------------------------------------------------------
 section('Nations and continents');
@@ -283,7 +283,7 @@ function bdorCareer({ position = 'ST', nationId = 'england', ovr = 92, apps = 12
   ok(rev.offers.length > 0, 'transfer case: offers exist');
   const before = st.ratings.fans;
   const target = rev.offers[0].clubId;
-  const bonus = CLUBS[target].prestige > CLUBS.redhaven.prestige ? 40 : 10;
+  const bonus = CLUBS[target].prestige > CLUBS.liverpool.prestige ? 40 : 10;
   eq(C.startNextCareerSeason(st, target), true, 'transfer case: move accepted');
   eq(st.pro.clubId, target, 'transfer case: new club');
   eq(st.ratings.fans, Math.round(Math.max(120, before * 0.4) * 10) / 10, 'transfer case: fan love is 40% of the old value');
@@ -618,7 +618,7 @@ function fakeApp(career, tab = 'overview') {
     ui: {
       tab,
       carReplace: false,
-      careerDraft: { name: 'Test Pro', position: 'ST', originId: 'dockyard', styleId: 'press', clubId: 'redhaven', nationId: 'ghana' },
+      careerDraft: { name: 'Test Pro', position: 'ST', originId: 'dockyard', styleId: 'press', clubId: 'liverpool', nationId: 'ghana' },
     },
   };
 }

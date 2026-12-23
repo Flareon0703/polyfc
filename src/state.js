@@ -1,6 +1,7 @@
 // Local save handling. All progress lives in one localStorage entry.
 
 import { NATIONS } from './data/nations.js';
+import { CLUBS, CLUB_IDS, LEGACY_CLUB_MAP } from './data/clubs.js';
 import { ATTRIBUTE_KEYS } from './data/players.js';
 import { WC_START_AP } from './engine/worldcup.js';
 import { FAME_MAX as CAREER_FAME_MAX } from './engine/national.js';
@@ -59,6 +60,7 @@ function isValidNationalTournament(t, nationId) {
 function normalizeCareer(c) {
   if (!c || typeof c !== 'object') return null;
   if (!Array.isArray(c.fixtures) || !c.pro?.attrs || !c.ratings) return null;
+  if (!c.fixtures.every((f) => f && CLUBS[f.home] && CLUBS[f.away])) return null;
   const r = c.ratings;
   const legacy = c.ratingsVersion !== 2;
   if (legacy) {
@@ -74,6 +76,8 @@ function normalizeCareer(c) {
   if (!NATIONS[c.nationId]) c.nationId = NATIONS[c.pro.nationId] ? c.pro.nationId : 'england';
   c.pro.nationId = c.nationId;
   c.pro.nation = NATIONS[c.nationId].name;
+  if (!CLUBS[c.pro.clubId]) c.pro.clubId = 'liverpool';
+  if (c.pro.previousClubId && !CLUBS[c.pro.previousClubId]) delete c.pro.previousClubId;
   c.ballonDors = Math.floor(clampNum(c.ballonDors, 0, 999, 0));
   if (!Array.isArray(c.ballonDorHistory)) c.ballonDorHistory = [];
   if (!Array.isArray(c.news)) c.news = [];
@@ -135,6 +139,30 @@ function isValidWorldCup(wc) {
   return true;
 }
 
+// Old saves used the fictional Poly League clubs. Rewrite club ids in the
+// places that store them, so the same save keeps working.
+const LEGACY_CLUB_KEYS = new Set(['clubId', 'home', 'away', 'oppId', 'previousClubId', 'championId', 'rivalClubId']);
+
+function migrateLegacyClubIds(node, depth = 0) {
+  if (!node || typeof node !== 'object' || depth > 12) return;
+  if (Array.isArray(node)) {
+    for (const item of node) migrateLegacyClubIds(item, depth + 1);
+    return;
+  }
+  const mapped = typeof node.clubId === 'string' ? LEGACY_CLUB_MAP[node.clubId] : null;
+  const mappedChampion = typeof node.championId === 'string' ? LEGACY_CLUB_MAP[node.championId] : null;
+  for (const key of Object.keys(node)) {
+    const value = node[key];
+    if (typeof value === 'string') {
+      if (LEGACY_CLUB_KEYS.has(key) && LEGACY_CLUB_MAP[value]) node[key] = LEGACY_CLUB_MAP[value];
+    } else if (value && typeof value === 'object') {
+      migrateLegacyClubIds(value, depth + 1);
+    }
+  }
+  if (mapped && typeof node.clubName === 'string') node.clubName = CLUBS[mapped].name;
+  if (mappedChampion && typeof node.championName === 'string') node.championName = CLUBS[mappedChampion].name;
+}
+
 export function defaultSave() {
   return {
     version: 1,
@@ -143,8 +171,8 @@ export function defaultSave() {
     worldCup: null,
     settings: { sound: true, matchMinutes: 4 },
     freeplay: {
-      clubId: 'northbridge',
-      oppId: 'kingsmoor',
+      clubId: 'liverpool',
+      oppId: 'man-utd',
       styleId: null,
       difficultyId: 'pro',
       minutes: 4,
@@ -161,6 +189,7 @@ export function loadSave() {
     if (!raw) return base;
     const data = JSON.parse(raw);
     if (!data || typeof data !== 'object') return base;
+    migrateLegacyClubIds(data);
     const out = {
       ...base,
       ...data,
@@ -173,7 +202,12 @@ export function loadSave() {
     if (![2, 3, 4, 6].includes(Number(out.freeplay.minutes))) out.freeplay.minutes = base.freeplay.minutes;
     if (!['casual', 'pro', 'legend'].includes(out.freeplay.difficultyId)) out.freeplay.difficultyId = base.freeplay.difficultyId;
     if (!['authentic', 'competitive'].includes(out.freeplay.preset)) out.freeplay.preset = base.freeplay.preset;
-    if (out.manager && (!Array.isArray(out.manager.fixtures) || !out.manager.ratings || typeof out.manager.ratings.board !== 'number')) out.manager = null;
+    if (!CLUBS[out.freeplay.clubId]) out.freeplay.clubId = base.freeplay.clubId;
+    if (!CLUBS[out.freeplay.oppId] || out.freeplay.oppId === out.freeplay.clubId) {
+      out.freeplay.oppId = CLUB_IDS.find((id) => id !== out.freeplay.clubId) ?? base.freeplay.oppId;
+    }
+    if (out.manager && (!Array.isArray(out.manager.fixtures) || !out.manager.ratings || typeof out.manager.ratings.board !== 'number'
+      || !CLUBS[out.manager.clubId] || !out.manager.fixtures.every((f) => f && CLUBS[f.home] && CLUBS[f.away]))) out.manager = null;
     out.career = out.career ? normalizeCareer(out.career) : null;
     if (out.worldCup) {
       if (!isValidWorldCup(out.worldCup)) {

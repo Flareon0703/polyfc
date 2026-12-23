@@ -5,7 +5,7 @@ import { STYLE_ORDER, PLAYSTYLES, getStyleEngine } from '../src/data/playstyles.
 import { DIFFICULTIES } from '../src/data/origins.js';
 import { buildClubLineup } from '../src/engine/lineup.js';
 
-const CLUB = process.env.CLUB ?? 'kingsmoor';
+const CLUB = process.env.CLUB ?? 'man-utd';
 const SEEDS = Number(process.env.SEEDS ?? 2);
 const MINUTES = Number(process.env.MINUTES ?? 4);
 

@@ -2,11 +2,11 @@
 // tournament), player upgrade modal and match review.
 
 import { NATIONS, NATION_ORDER } from '../data/nations.js';
-import { ATTRIBUTE_KEYS, ATTRIBUTE_LABELS, getPlayerById } from '../data/players.js';
+import { ATTRIBUTE_KEYS, ATTRIBUTE_LABELS } from '../data/players.js';
 import {
   stageTitle, worldCupFinishLabel, worldCupFinishSentence, getWorldCupNextInfo, getWorldCupGroupTables, computeGroupTable,
   getWorldCupProgress, getWorldCupStarters, getSquadOvr, getWorldCupBracket, getUserFixtures,
-  getFixtureOutcome, winnerOf, getWorldCupTopScorers,
+  getFixtureOutcome, winnerOf, getWorldCupTopScorers, buildNationSquad,
   WC_START_AP, WC_AP_TIPS, worldCupApRuleText,
 } from '../engine/worldcup.js';
 import {
@@ -23,7 +23,7 @@ export function worldcupSetupScreen(app) {
   const current = app.save.worldCup;
   const selectedId = NATIONS[app.ui.wcNationId] ? app.ui.wcNationId : 'england';
   const nation = NATIONS[selectedId];
-  const marquee = (nation.marqueeIds ?? []).map((id) => getPlayerById(id)).filter(Boolean);
+  const marquee = buildNationSquad(nation.id).filter((p) => p.isMarquee);
   const existing = current && current.status === 'active' ? current : null;
   const mins = app.save.settings.matchMinutes ?? 4;
 

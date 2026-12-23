@@ -2,7 +2,7 @@
 // (the same shape the season review UI renders). Run: node tools/check-sack.mjs
 import * as M from '../src/engine/manager.js';
 
-const st = M.createManagerState({ managerName: 'Sack Test', archetypeId: 'motivator', clubId: 'kingsmoor', seed: 7 });
+const st = M.createManagerState({ managerName: 'Sack Test', archetypeId: 'motivator', clubId: 'man-utd', seed: 7 });
 let guard = 0;
 while (st.status === 'active' && st.round < 6 && guard++ < 10) {
   const res = M.simulateManagerMatch(st);

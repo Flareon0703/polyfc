@@ -47,7 +47,7 @@ export function careerDraftInfo(app) {
   const displayName = (d.name ?? '').trim() || 'Your Pro';
   const pro = buildProPlayer({ name: displayName, position: d.position, originId: d.originId, styleId });
   const rival = getPlayerById(origin.rivalPlayerId);
-  const club = CLUBS[d.clubId] ?? CLUBS.redhaven;
+  const club = CLUBS[d.clubId] ?? CLUBS.liverpool;
   const number = pickProNumber(d.clubId, d.position);
   const nation = NATIONS[d.nationId] ?? NATIONS.england;
   const continent = getNationContinent(nation.id);
@@ -561,7 +561,7 @@ function carRival(app, state) {
           </div>
           <div class="rh-edge ${edge}">${edge === 'you' ? 'You lead' : edge === 'rival' ? 'Rival leads' : 'All square'}</div>
         </div>
-        <blockquote class="pm-quote">“${esc(rival.quote)}”</blockquote>
+        ${rival.quote ? `<blockquote class="pm-quote">“${esc(rival.quote)}”</blockquote>` : ''}
         <div class="story-text">${nl2p(rival.backstory)}</div>
         <div class="job-box">
           <div class="job-box-label">${icon('swords', 13)} Why ${esc(rival.name)} is your rival</div>

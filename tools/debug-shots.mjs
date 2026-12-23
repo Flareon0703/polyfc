@@ -53,6 +53,6 @@ function run(home, away, seed) {
   console.log('  sample:', shots.slice(0, 12).map((s) => `T${s.team} ${s.role} d=${s.d} -> ${s.outcome}`).join(' | '));
   console.log('  stats', JSON.stringify(eng.getMatchStats()), 'ev goals', eng.events.filter((e) => e.type === 'goal').length);
 }
-run('northbridge', 'kingsmoor', 7);
-run('ironvale', 'verdant', 9);
-run('blackwater', 'northbridge', 19);
+run('bayern', 'man-utd', 7);
+run('dortmund', 'arsenal', 9);
+run('barcelona', 'bayern', 19);

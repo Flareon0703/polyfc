@@ -16,7 +16,7 @@ function team(clubId) {
 
 function makeEngine(preset = 'authentic') {
   const eng = new MatchEngine({
-    userTeam: team('northbridge'), oppTeam: team('kingsmoor'), minutes: 4,
+    userTeam: team('bayern'), oppTeam: team('man-utd'), minutes: 4,
     difficultyId: 'pro', difficulty: DIFFICULTIES.pro, preset,
     userControl: 'team', userIsHome: true, seed: 12,
   });

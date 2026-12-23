@@ -162,9 +162,9 @@ export function homeScreen(app) {
 
 export function freeplayState(app) {
   const fp = app.save.freeplay;
-  const club = CLUBS[fp.clubId] ?? CLUBS.northbridge;
+  const club = CLUBS[fp.clubId] ?? CLUBS.liverpool;
   let oppId = fp.oppId;
-  if (!CLUBS[oppId] || oppId === club.id) oppId = CLUB_IDS.find((id) => id !== club.id) ?? 'kingsmoor';
+  if (!CLUBS[oppId] || oppId === club.id) oppId = CLUB_IDS.find((id) => id !== club.id) ?? 'man-utd';
   const styleId = fp.styleId && PLAYSTYLES[fp.styleId] ? fp.styleId : club.playstyle;
   const difficultyId = DIFFICULTIES[fp.difficultyId] ? fp.difficultyId : 'pro';
   const minutes = [2, 3, 4, 6].includes(Number(fp.minutes)) ? Number(fp.minutes) : 4;

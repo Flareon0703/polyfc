@@ -49,87 +49,87 @@ export const ORIGINS = {
   dockyard: {
     id: 'dockyard',
     title: 'The Dockyard Kid',
-    label: 'Redhaven backstreets',
-    homeClub: 'redhaven',
-    rivalPlayerId: 'julian-crest',
-    rivalClubId: 'kingsmoor',
+    label: 'Liverpool backstreets',
+    homeClub: 'liverpool',
+    rivalPlayerId: 'man-utd-bruno-fernandes',
+    rivalClubId: 'man-utd',
     recommendedStyle: 'press',
     accent: '#FF6A4A',
-    blurb: 'You learned football between shipping containers. Nobody handed you anything.',
+    blurb: 'You learned football on the streets of Liverpool. Nobody handed you anything.',
     trait: {
       name: 'Dockyard Grit',
       desc: '+6 defending, +5 physical, +2 pace. You do not stop running.',
     },
     bonuses: { pace: 2, shooting: -1, passing: -1, dribbling: 0, defending: 6, physical: 5 },
     whyRival:
-      'Julian Crest is everything you were told you could never be: polished, protected, anointed. He grew up on Kingsmoor Hill while you marked out goals with chalk on the docks. When scouts compared him to you, they used the word "pedigree". You have been waiting to answer ever since.',
+      'Bruno Fernandes is the captain and talisman of Manchester United, the club Liverpool have argued with for more than a century. He scores, creates and takes every big moment. When the fixture list hands you United, the whole city asks the same question: who runs the midfield? You have been waiting to answer it since you were a kid on the Kop.',
     chapters: [
       {
         title: 'Chapter I — Containers and Dreams',
         unlock: 0,
         text:
-          'Redhaven smells of salt, diesel and frying onions. You grew up in a flat above a chandlery, with a courtyard the size of a penalty box and a wall that counted as a second goalkeeper. Your first ball was a bundle of plastic bags wrapped tight with packing tape.\n\nEvery Saturday you watched the Dockers from the top of the harbour wall until a steward chased you down. You learned two things there: the crowd can lift a tired pair of legs, and nobody in Port Halcyon respects a player who shirks a tackle.\n\nWhen Redhaven offered you a place in their under-18 side, you ran home so fast you forgot your boots at the ground. The coach drove them over. "You will need these," he said. "And a lot more."',
+          'Liverpool smells of salt, diesel and frying onions. You grew up in a terraced house near the docks, with a backyard the size of a penalty box and a wall that counted as a second goalkeeper. Your first ball was a bundle of plastic bags wrapped tight with packing tape.\n\nEvery Saturday you watched the Reds from the top of the Kop until a steward moved you along. You learned two things there: the crowd can lift a tired pair of legs, and nobody in this city respects a player who shirks a tackle.\n\nWhen Liverpool offered you a place in their academy, you ran home so fast you forgot your boots at the training ground. The coach drove them over. "You will need these," he said. "And a lot more."',
       },
       {
         title: 'Chapter II — The First Whistle',
         unlock: 1,
         text:
-          'The first-team dressing room is louder than you imagined. Older players tell jokes you do not understand yet and tie their laces the way your father ties knots on the trawlers. You sit in the corner, taping your ankles, and wait for your name on the board.\n\nOn the pitch there is no time to be nervous. The crowd sings, the ball moves, and your legs do what they have always done: chase, press, chase again. After the whistle an old docker by the tunnel nods once. From him, that is a trophy.',
+          'The first-team dressing room is louder than you imagined. Older players tell jokes you do not understand yet and tie their laces the way the dock crews tie knots on the Mersey. You sit in the corner, taping your ankles, and wait for your name on the board.\n\nOn the pitch there is no time to be nervous. The Kop sings, the ball moves, and your legs do what they have always done: chase, press, chase again. After the whistle an old season-ticket holder by the tunnel nods once. From him, that is a trophy.',
       },
       {
-        title: 'Chapter III — Across the Water',
+        title: 'Chapter III — Across the M62',
         unlock: 3,
         text:
-          'The first time you share a pitch with Julian Crest, he claps politely before kick-off. It is not an insult. It is worse: it is polite. He plays like the game owes him something and has already agreed to pay.\n\nYou do not try to out-pass him. You run into the spaces he likes, make the simple pass, and leave a little of your boot in the first fifty-fifty. By the hour mark his collar is wet and his hair is out of place. The Crown & Anchor is never just ninety minutes. It is every year of being told the hill knows best.',
+          'The first time you share a pitch with Bruno Fernandes, he is already pointing and organising before the whistle. United’s captain plays every match as if the argument is personal: quick touches, sharp passes and a shot from anywhere. He does not need to say anything to you. His football is loud enough.\n\nYou do not try to out-pass him. You run into the spaces he likes, make the simple pass, and leave a little of your boot in the first fifty-fifty. By the hour mark his collar is wet and his hair is out of place. Liverpool against Manchester United is never just ninety minutes. It is every year of bragging rights along the East Lancs Road.',
       },
     ],
   },
   academy: {
     id: 'academy',
     title: 'The Academy Prodigy',
-    label: 'Kingsmoor golden boy',
-    homeClub: 'kingsmoor',
-    rivalPlayerId: 'callum-shore',
-    rivalClubId: 'redhaven',
-    recommendedStyle: 'tikitaka',
+    label: 'Manchester United golden boy',
+    homeClub: 'man-utd',
+    rivalPlayerId: 'liverpool-van-dijk',
+    rivalClubId: 'liverpool',
+    recommendedStyle: 'wing',
     accent: '#F7C948',
-    blurb: 'Top of every class since age seven. Now prove you belong with the seniors.',
+    blurb: 'Top of every class at United since age seven. Now prove you belong with the seniors.',
     trait: {
       name: 'Golden Touch',
       desc: '+7 passing, +5 dribbling, +2 shooting. The ball loves your feet.',
     },
     bonuses: { pace: -1, shooting: 2, passing: 7, dribbling: 5, defending: -4, physical: -2 },
     whyRival:
-      'Callum Shore was released by Kingsmoor at fifteen. Now he plays for Redhaven, scores impossible volleys and gives interviews with your name in them. He calls you "the poster boy". He says the academy coaches wrapped you in cotton wool. Every time he scores, someone sends you the clip.',
+      'Virgil van Dijk is the captain and the calm centre of Liverpool’s defence. Tall, quick and almost never beaten, he is the standard every young attacker in England is measured against. When the pundits first compared you to him, they used the word "potential". You have been waiting to show them the rest.',
     chapters: [
       {
         title: 'Chapter I — The Chosen One',
         unlock: 0,
         text:
-          'You have worn the Kingsmoor blue since you were seven. Your first boots were presented on a velvet cushion by a club legend whose name is on the West Stand. Photographers took pictures. Your mother cried. You mostly remember wanting to leave the stage and go and play.\n\nAt the academy they teach the ball as a language: never panic, never force it, always offer the next pass. You were captain of every age group by fourteen. The local paper called you "the next Crown Prince" before you had played a senior minute.\n\nAt night you would hear the terraces from your bedroom window when Crownfield hosted evening matches. The roar arrived a second after the goal. You would count the seconds and dream of causing the next one.',
+          'You have worn Manchester United red since you were seven. Your first boots were presented on a velvet cushion by a club legend whose name is on the East Stand. Photographers took pictures. Your mother cried. You mostly remember wanting to leave the stage and go and play.\n\nAt the academy they teach the ball as a language: never panic, never force it, always offer the next pass. You were captain of every age group by fourteen. The local paper called you "the next Old Trafford favourite" before you had played a senior minute.\n\nAt night you would hear the roar from your bedroom window when Old Trafford hosted evening matches. It arrived a second after the goal. You would count the seconds and dream of causing the next one.',
       },
       {
         title: 'Chapter II — Cotton Wool',
         unlock: 1,
         text:
-          'The senior pros are not impressed by potential. On your first day a midfielder twice your age put you on the floor with a fair shoulder charge, then helped you up and told you to stop looking for the referee.\n\nYou learn that the game is faster than the academy and less polite. Your first appearance is a blur of white shirts and crowd noise. One pass in behind, one touch out of your feet, one look up. For ten minutes you belong. It is the best ten minutes of your life, and it is not nearly enough.',
+          'The senior pros are not impressed by potential. On your first day a midfielder twice your age put you on the floor with a fair shoulder charge, then helped you up and told you to stop looking for the referee.\n\nYou learn that the senior game is faster than the academy and less polite. Your first appearance is a blur of white shirts and crowd noise. One pass in behind, one touch out of your feet, one look up. For ten minutes you belong. It is the best ten minutes of your life, and it is not nearly enough.',
       },
       {
-        title: 'Chapter III — The Boy from Harbour Road',
+        title: 'Chapter III — Against the Wall',
         unlock: 3,
         text:
-          'Callum Shore does not stop talking. Before the Crown & Anchor he tells three newspapers that you have never heard a real crowd, only polite applause. The Harbour Park crowd boos your name during the warm-up, which is how you know he has done his job.\n\nOut on the grass he is all elbows and thunder. You are all angles and soft touches. When he scores from twenty-five yards he runs past you with a finger to his lips. In the return fixture at Crownfield, the brass band plays and the whole hill waits to see what you are made of. This is no longer about potential.',
+          'Virgil van Dijk does not shout or sneer. He simply stands in your way, reads your first touch before you take it, and steps across you like a door closing. Anfield boos your name during the warm-up. That is how you know they have done their homework.\n\nOut on the grass he is all calm and long legs. You are all angles and soft touches. Twice you beat him to the byline; twice he recovers without a change of expression. The Kop is waiting for you to shrink. In the return fixture at Old Trafford, the Stretford End waits to see what you are made of. This is no longer about potential.',
       },
     ],
   },
   steelborn: {
     id: 'steelborn',
     title: 'The Steelborn',
-    label: 'Ironvale late bloomer',
-    homeClub: 'ironvale',
-    rivalPlayerId: 'marcus-kane',
-    rivalClubId: 'northbridge',
-    recommendedStyle: 'lowblock',
+    label: 'Dortmund late bloomer',
+    homeClub: 'dortmund',
+    rivalPlayerId: 'bayern-kimmich',
+    rivalClubId: 'bayern',
+    recommendedStyle: 'counter',
     accent: '#B6A6FF',
     blurb: 'Stacked steel coils at eighteen. Now nobody wants to stand in your way.',
     trait: {
@@ -138,63 +138,63 @@ export const ORIGINS = {
     },
     bonuses: { pace: -2, shooting: 4, passing: -1, dribbling: -2, defending: 5, physical: 7 },
     whyRival:
-      'Marcus Kane was born three miles away in Northbridge and was the local golden boy before he could shave. You played against him once in a works cup when you were eighteen. He scored twice, then walked past without shaking your hand. You have kept the match programme and the memory. He has probably forgotten your name. That is the point.',
+      'Joshua Kimmich is the captain of Bayern Munich and the engine of Germany’s midfield. He came through the other side of Der Klassiker and has won almost everything there is to win. You played against him once in a pre-season friendly when you were eighteen and still working shifts. He kept the ball moving so simply that you barely got near it. He has probably forgotten your name. That is the point.',
     chapters: [
       {
         title: 'Chapter I — Coils and Cold Mornings',
         unlock: 0,
         text:
-          'Your first job was stacking steel coils in the Ironvale yard. Eight-hour shifts, steel-toed boots and a lunch box with your name painted on the lid. On Sundays you played for the works team on a pitch that was more mud than grass. You were big, awkward and impossible to knock off the ball.\n\nWhen a flu outbreak emptied Ironvale\'s reserve squad, the coach called you at six in the morning. "Bring your boots." You brought the wrong ones, borrowed a pair, and marked the academy\'s best prospect out of the game. On Monday the yard gave you an extra shift. On Tuesday the club gave you a contract.\n\nYou know exactly what it costs to lose this. So you play like the alternative is still waiting for you at the steelworks.',
+          'Your first job was stacking steel coils in a yard on the edge of Dortmund. Eight-hour shifts, steel-toed boots and a lunch box with your name painted on the lid. On Sundays you played for the works team on a pitch that was more mud than grass. You were big, awkward and impossible to knock off the ball.\n\nWhen a flu outbreak emptied Borussia Dortmund’s reserve squad, the coach called you at six in the morning. "Bring your boots." You brought the wrong ones, borrowed a pair, and marked the academy’s best prospect out of the game. On Monday the yard gave you an extra shift. On Tuesday the club gave you a contract.\n\nYou know exactly what it costs to lose this. So you play like the alternative is still waiting for you at the steelworks.',
       },
       {
         title: 'Chapter II — The Long Way',
         unlock: 1,
         text:
-          'Your first senior match is on a freezing Tuesday in front of nine hundred people. You head away everything that comes near you, argue with the referee about nothing, and walk off with a bruise the shape of the ball on your ribs.\n\nIn the Anvil Ground dressing room there is a plaque with the names of the 1954 cup team, all steelyard men. Your name is not there yet. You do not say it out loud, but you look at that wall every single day.',
+          'Your first senior match is on a freezing Tuesday in front of nine hundred people. You head away everything that comes near you, argue with the referee about nothing, and walk off with a bruise the shape of the ball on your ribs.\n\nThen comes the walk up the tunnel at Signal Iduna Park, past the Yellow Wall, where 25,000 fans stand shoulder to shoulder. You do not say it out loud, but you look at that wall every single day and promise yourself you will give it something to remember.',
       },
       {
-        title: 'Chapter III — The Forge',
+        title: 'Chapter III — Der Klassiker',
         unlock: 3,
         text:
-          'Northbridge is never quiet. The old crane turns, the brass drums beat, and Marcus Kane stands in the tunnel with his boots tied tight and his eyes on the floor. You have seen the highlight reel a hundred times. You know he likes to come short, roll his marker and finish with his left.\n\nThe Forge Derby is not a normal match. The ball is in the air more than it is on the grass. Every header is a small war. When you finally meet Kane at a corner, he looks at you properly for the first time. "Do I know you?" he asks. You smile. He will.',
+          'Bayern Munich arrive with their red shirts and their quiet certainty. Joshua Kimmich stands in the tunnel with his socks pulled high and his eyes on the floor. You have watched him for years. You know he likes to drop short, take the ball on the half-turn and switch play before anyone can press him.\n\nDer Klassiker is not a normal match. The Yellow Wall drums, the ball is in the air more than it is on the grass, and every header is a small war. You do not try to out-pass Kimmich. When he drifts into your zone in the second half, you are already there, shoulder to shoulder. He looks at you properly for the first time. He will know your name by the final whistle.',
       },
     ],
   },
   showman: {
     id: 'showman',
     title: 'The Night-Pitch Showman',
-    label: 'Blackwater street footballer',
-    homeClub: 'blackwater',
-    rivalPlayerId: 'rafael-vela',
-    rivalClubId: 'solaris',
-    recommendedStyle: 'counter',
+    label: 'Barcelona street footballer',
+    homeClub: 'barcelona',
+    rivalPlayerId: 'real-madrid-mbappe',
+    rivalClubId: 'real-madrid',
+    recommendedStyle: 'tikitaka',
     accent: '#C7F54A',
-    blurb: 'Futsal tricks, floodlights and a crowd that came to be entertained.',
+    blurb: 'Street tricks, floodlights and a crowd that came to be entertained.',
     trait: {
       name: 'Street Flair',
       desc: '+7 dribbling, +5 shooting, +3 pace. Defending is for other people.',
     },
     bonuses: { pace: 3, shooting: 5, passing: 0, dribbling: 7, defending: -5, physical: -2 },
     whyRival:
-      'Rafael Vela is what the television wants football to look like: stepovers, sunshine smile, slow-motion replays. He plays for Solaris, the glowing club across the water that has bought everything except history. When a reporter asked Vela about you, he laughed and said, "Blackwater? I only know the road sign." You have been waiting to introduce yourself properly.',
+      'Kylian Mbappé is the face of Real Madrid: the fastest, most clinical forward of his generation and the man El Clásico is built around. He joined Madrid in 2024 and scores at every level. On the other side of Spain’s biggest argument, the Camp Nou crowd expects someone to answer him. You have been waiting to introduce yourself properly.',
     chapters: [
       {
         title: 'Chapter I — Chalk Goals',
         unlock: 0,
         text:
-          'You learned football on the night-pitch behind Blackwater market, where the goals were chalk on brick and the ball was never quite round. If you did not entertain the older kids, they did not pass to you. So you learned: elasticos, drag-backs, a no-look pass that fooled nobody the first time and everybody the tenth.\n\nFrom the roof of your family\'s laundromat you could see the floodlights of The Basin. On match nights the whole neighbourhood hummed with the sound. You used to promise yourself you would play there one day, in front of people who looked like you and spoke like you.\n\nBlackwater gave you a trial after a scout saw you tear apart a five-a-side tournament. The coach asked if you could defend. You said you would learn. He laughed and signed you anyway.',
+          'You learned football on the street pitches of Barcelona, where the goals were chalk on brick and the ball was never quite round. If you did not entertain the older kids, they did not pass to you. So you learned: elasticos, drag-backs, a no-look pass that fooled nobody the first time and everybody the tenth.\n\nFrom the balcony of your family’s flat you could see the glow of the Camp Nou on match nights. You used to promise yourself you would play there one day, in front of people who looked like you and spoke like you.\n\nBarcelona gave you a trial after a scout saw you tear apart a five-a-side tournament. The coach asked if you could defend. You said you would learn. He laughed and signed you anyway.',
       },
       {
         title: 'Chapter II — Eighty Minutes of Noise',
         unlock: 1,
         text:
-          'The Basin is not like the night-pitch. It is louder, faster, and the older pros do not laugh when you try a stepover. The first time you lose the ball in your own half, the captain reads you the riot act in front of everyone.\n\nBut then the ball breaks, you turn, and the crowd makes a noise you have never heard up close. You run forty yards, round the last defender, and the ball is in the net before your brain catches up. On the walk home you can still hear them singing. Your mother has kept the match programme on the fridge.',
+          'The Camp Nou is not like the street pitch. It is louder, faster, and the older pros do not laugh when you try a stepover. The first time you lose the ball in your own half, the captain reads you the riot act in front of everyone.\n\nBut then the ball breaks, you turn, and the crowd makes a noise you have never heard up close. You run forty yards, round the last defender, and the ball is in the net before your brain catches up. On the walk home you can still hear them singing. Your mother has kept the match programme on the fridge.',
       },
       {
-        title: 'Chapter III — Sundown',
+        title: 'Chapter III — El Clásico',
         unlock: 3,
         text:
-          'Solaris arrive with their orange bus, their glowing roof and Rafael Vela wearing sunglasses in the tunnel. A television crew follows him onto the pitch. Nobody points a camera at you. That is fine. You have never needed a camera to put on a show.\n\nVela scores first, a curling finish that even the Blackwater crowd claps before catching themselves. The second half is different. Every time Solaris lose the ball, you are already running. The floodlights hum. The old dock end begins to sing your name, not quite in tune. By the end, Vela knows exactly which road Blackwater is.',
+          'Real Madrid arrive with their white shirts and Kylian Mbappé at the front of the line, wearing the number 10. A television crew follows him onto the pitch. Nobody points a camera at you. That is fine. You have never needed a camera to put on a show.\n\nMbappé scores first, a curling finish that even the Camp Nou crowd claps before catching themselves. The second half is different. Every time Madrid lose the ball, you are already running. The floodlights hum. The stands begin to sing your name, not quite in tune. By the end, Madrid know exactly who you are.',
       },
     ],
   },
@@ -326,20 +326,20 @@ export const CAREER_DECISIONS = [
     id: 'rival-quote',
     afterRound: 5,
     kicker: 'Rival Watch',
-    title: 'Your rival says you are overrated.',
-    body: 'A clip is going around: your personal rival laughing at a question about you. "Ask me when they do it against a real team," he says.',
+    title: 'A pundit says you are overrated.',
+    body: 'A clip is going around: a TV pundit laughing at a question about you. "Ask me when they do it against a real team," he says. The clip is shared thousands of times, always with your rival\'s name in the caption.',
     options: [
       {
         label: 'Fire back in the press',
         detail: '+15 reputation, +6 fans, +10 style XP. Raises the temperature.',
         effects: { reputation: 15, fans: 6, styleXP: 10, morale: -2 },
-        outcome: 'You kept it short and sharp. The back pages loved it. So did your rival, who now has a headline of his own to answer.',
+        outcome: 'You kept it short and sharp. The back pages loved it. Now the pundit has a headline of his own to answer.',
       },
       {
         label: 'Say nothing. Train harder.',
         detail: '+4 morale, +18 style XP.',
         effects: { morale: 4, styleXP: 18 },
-        outcome: 'You taped the quote inside your locker and said nothing. The work was the answer, and the dressing room noticed.',
+        outcome: 'You taped the clipping inside your locker and said nothing. The work was the answer, and the dressing room noticed.',
       },
     ],
   },
