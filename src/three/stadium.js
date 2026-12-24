@@ -276,6 +276,25 @@ export function createStadium({ homeClub, awayClub } = {}) {
   addStand({ width: 49, tiers: 6, distance: halfW + 3.2, rotation: Math.PI / 2, seatBias: 0.34 });
   addStand({ width: 49, tiers: 6, distance: halfW + 3.2, rotation: -Math.PI / 2, seatBias: 0.34 });
 
+  // ---- Corner flags -------------------------------------------------------
+  const flagPoleGeo = track(new THREE.CylinderGeometry(0.035, 0.035, 1.5, 5));
+  const flagPoleMat = lambert({ color: '#E9F0E4' });
+  const flagGeo = track(new THREE.PlaneGeometry(0.55, 0.36));
+  const flagMat = basic({ color: accent, side: THREE.DoubleSide });
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const px = sx * halfW;
+      const pz = sz * halfL;
+      const pole = new THREE.Mesh(flagPoleGeo, flagPoleMat);
+      pole.position.set(px, 0.75, pz);
+      group.add(pole);
+      const flag = new THREE.Mesh(flagGeo, flagMat);
+      flag.rotation.y = Math.PI / 2;
+      flag.position.set(px, 1.32, pz - sz * 0.3);
+      group.add(flag);
+    }
+  }
+
   // ---- Advertising boards -------------------------------------------------
   const boardTexts = [
     adTexture('POLYFC', '#D7FF3F', '#07110E'),

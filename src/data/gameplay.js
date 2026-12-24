@@ -4,6 +4,17 @@
 
 export const TIMED_ZONE = { min: 0.68, max: 0.88 };
 
+// Shot buttons. Normal is the classic shoot button; the other three change the
+// flight of the ball. `label` is the charge-bar text, `short` is the touch
+// label, `key` is the desktop key and `hint` is the accessibility label.
+export const SHOT_TYPES = {
+  normal: { id: 'normal', label: 'Shot power', title: 'Normal shot', short: 'SHOOT', key: 'F', desc: 'Balanced shot', hint: 'Hold to shoot, release in the green zone' },
+  curve: { id: 'curve', label: 'Curve shot', title: 'Curve shot', short: 'CURVE', key: 'G', desc: 'Bends around the keeper', hint: 'Hold for a curve shot' },
+  power: { id: 'power', label: 'Power shot', title: 'Power shot', short: 'POWER', key: 'H', desc: 'Faster shot, less accurate', hint: 'Hold for a power shot' },
+  chip: { id: 'chip', label: 'Chip shot', title: 'Chip shot', short: 'CHIP', key: 'T', desc: 'Lofts over a rushing keeper', hint: 'Hold for a chip shot over the keeper' },
+};
+export const SHOT_TYPE_ORDER = ['normal', 'curve', 'power', 'chip'];
+
 export const GAMEPLAY_PRESETS = {
   authentic: {
     id: 'authentic',

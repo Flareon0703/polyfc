@@ -8,7 +8,8 @@ import { CLUBS, CLUB_IDS, getRivalryBetween } from './data/clubs.js';
 import { NATIONS } from './data/nations.js';
 import { PLAYSTYLES, getStyleEngine, styleName } from './data/playstyles.js';
 import { DIFFICULTIES, ORIGINS, POSITIONS } from './data/origins.js';
-import { GAMEPLAY_PRESETS, getPreset } from './data/gameplay.js';
+import { GAMEPLAY_PRESETS, getPreset, SHOT_TYPES, SHOT_TYPE_ORDER } from './data/gameplay.js';
+import { CAMERA_TYPES, normalizeCameraSettings } from './data/cameras.js';
 import { buildClubLineup } from './engine/lineup.js';
 import {
   createManagerState, getManagerArchetype, getManagerMatchSetup, simulateManagerMatch, finalizeManagerRound,
@@ -36,8 +37,8 @@ import {
   worldcupSetupScreen, worldcupHub, worldcupReviewBody, worldcupPlayerModal,
 } from './ui/worldcup.js';
 import {
-  mountHud, syncStatic, updateHud, addCommentary, showBanner, refreshHudSound, pauseModalBody,
-  halftimeModalBody, freeplayResultBody,
+  mountHud, syncStatic, updateHud, addCommentary, showBanner, showGoalCard, showHudToast, releaseTouchButtons,
+  refreshHudSound, pauseModalBody, halftimeModalBody, cameraModalBody, freeplayResultBody,
 } from './ui/match-hud.js';
 import { icon, esc, stylePill } from './ui/parts.js';
 
@@ -59,15 +60,17 @@ const app = {
     freeplayResult: null,
   },
   match: null,
-  input: { passEdge: false, switchEdge: false, throughEdge: false, shootHeld: false, shootDownEdge: false, shootUpEdge: false },
+  input: { passEdge: false, switchEdge: false, throughEdge: false, shootHeld: false, shootDownEdge: false, shootUpEdge: false, shotType: 'normal', shotKey: null },
   keys: new Set(),
-  touch: { active: false, id: null, mx: 0, mz: 0 },
+  touch: { active: false, id: null, sx: 0, sy: 0 },
   hudRefs: null,
   _lastScreen: null,
   _bannerTimer: null,
 };
 
 const CLOSABLE = new Set(['manager-player', 'style-confirm', 'manager-season', 'career-season', 'worldcup-player']);
+// Desktop key → shot type, derived from SHOT_TYPES (F normal, G curve, H power, T chip).
+const SHOT_KEY_TO_TYPE = Object.fromEntries(SHOT_TYPE_ORDER.map((id) => [`Key${SHOT_TYPES[id].key}`, id]));
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -94,11 +97,13 @@ function resetInput() {
   app.input.shootHeld = false;
   app.input.shootDownEdge = false;
   app.input.shootUpEdge = false;
-  if (app.touch) { app.touch.active = false; app.touch.mx = 0; app.touch.mz = 0; }
+  app.input.shotType = 'normal';
+  app.input.shotKey = null;
+  if (app.touch) { app.touch.active = false; app.touch.sx = 0; app.touch.sy = 0; }
   // Also release any visual state left by touch controls (stick offset, held buttons).
   const knob = document.getElementById('touch-knob');
   if (knob) knob.style.transform = 'translate(0px, 0px)';
-  document.querySelectorAll('.tbtn.down').forEach((btn) => btn.classList.remove('down'));
+  releaseTouchButtons();
 }
 
 function baseTeam(clubId, styleId, players) {
@@ -146,6 +151,7 @@ function topbarHtml() {
     </button>
     <div class="topbar-right">
       <span class="topbar-tag">7-a-side · low-poly football</span>
+      <button class="icon-btn" data-action="open-camera" data-from="top" aria-label="Camera settings" title="Camera settings">${icon('tv', 18)}</button>
       <button class="icon-btn" data-action="toggle-sound" aria-label="Toggle sound">${icon(snd ? 'sound' : 'mute', 18)}</button>
     </div>
   </header>`;
@@ -212,9 +218,12 @@ function modalHtml() {
     case 'pause': body = pauseModalBody(app); break;
     case 'halftime': body = halftimeModalBody(app); break;
     case 'freeplay-result': body = freeplayResultBody(app, app.ui.freeplayResult); break;
+    case 'camera': body = cameraModalBody(app, md); break;
     default: body = '';
   }
-  return `<div class="modal-backdrop" data-action="backdrop" data-closable="${CLOSABLE.has(md.type) ? '1' : '0'}"><div class="modal m-${md.type}" role="dialog" aria-modal="true">${body}</div></div>`;
+  // The camera panel leaves the live pitch visible on the right so changes preview instantly.
+  const camBackdrop = md.type === 'camera' && app.ui.screen === 'match' ? ' cam-backdrop' : '';
+  return `<div class="modal-backdrop${camBackdrop}" data-action="backdrop" data-closable="${CLOSABLE.has(md.type) ? '1' : '0'}"><div class="modal m-${md.type}" role="dialog" aria-modal="true">${body}</div></div>`;
 }
 
 function render() {
@@ -639,15 +648,22 @@ function processEvents(evs) {
       }
       case 'goal': {
         const isUser = ev.team === 0;
+        // Drop a held shot button so it cannot carry over to the kickoff.
+        app.input.shootHeld = false;
+        releaseTouchButtons();
+        const scoreText = `${eng.teams[0].score} – ${eng.teams[1].score}`;
         const score = `${eng.teams[0].score}-${eng.teams[1].score}`;
-        const isPro = ev.scorerId === 'pro';
+        const teamCode = ev.team === 0 ? userS : oppS;
+        // TV-style goal card over the celebration camera.
+        showGoalCard(app, {
+          isUser, minute: ev.minute, scorerName: ev.scorerName, assistName: ev.assistName,
+          ownGoal: ev.ownGoal, teamCode, scoreText, userS, oppS,
+        }, isUser ? 3600 : 3200);
         if (isUser) {
-          showBanner(app, isPro ? 'GOAL! YOUR GOAL!' : 'GOAL!', 'goal', 2100, `${ev.scorerName} ${ev.minute}'${ev.assistName ? ` · assist ${ev.assistName}` : ''} · ${userS} ${score} ${oppS}`);
           addCommentary(app, `${ev.minute}' GOAL! ${ev.scorerName}${ev.ownGoal ? ' (own goal)' : ''}${ev.assistName ? ` — assist ${ev.assistName}` : ''}. ${userS} ${score} ${oppS}.`, 'goal');
           app.sfx.goal();
           app.view.pulse(0.95);
         } else {
-          showBanner(app, 'CONCEDED', 'concede', 1700, `${ev.scorerName} ${ev.minute}' · ${userS} ${score} ${oppS}`);
           addCommentary(app, `${ev.minute}' Goal for ${oppS}: ${ev.scorerName}${ev.assistName ? ` (assist ${ev.assistName})` : ''}. ${userS} ${score} ${oppS}.`, 'concede');
           app.sfx.crowd('groan');
           app.view.pulse(0.45);
@@ -658,8 +674,22 @@ function processEvents(evs) {
       case 'shot': {
         if (ev.user) {
           const p = eng.playersById[ev.playerId];
-          say(ev.timed ? `Timed finish by ${p?.name ?? 'you'}!` : `Shot from ${p?.name ?? 'you'}!`, 'chance', 700);
+          const who = p?.name ?? 'you';
+          const line = ev.shotType === 'curve'
+            ? (ev.timed ? `Timed curler from ${who}!` : `Curled shot from ${who}!`)
+            : ev.shotType === 'power'
+              ? (ev.timed ? `Timed power shot from ${who}!` : `Power shot from ${who}!`)
+              : ev.shotType === 'chip'
+                ? (ev.timed ? `Timed chip from ${who}!` : `Chip shot from ${who}!`)
+                : (ev.timed ? `Timed finish by ${who}!` : `Shot from ${who}!`);
+          say(line, 'chance', 700);
           snd('kick', 0.2);
+          if (ev.timed) {
+            const calls = { normal: 'PERFECT TIMED FINISH', curve: 'PERFECT CURVE!', power: 'PERFECT POWER!', chip: 'PERFECT CHIP!' };
+            showHudToast(app, calls[ev.shotType] ?? calls.normal, 'lime', 1200);
+            app.sfx.timed();
+            app.view.pulse(0.14);
+          }
         }
         break;
       }
@@ -678,7 +708,9 @@ function processEvents(evs) {
       case 'post': {
         say('Off the woodwork!', 'chance', 0, true);
         m.lastCmAt = performance.now();
+        showBanner(app, 'OFF THE WOODWORK!', 'chance', 1100);
         app.sfx.post();
+        app.sfx.crowd('ooh');
         app.view.pulse(0.5);
         break;
       }
@@ -687,10 +719,13 @@ function processEvents(evs) {
         break;
       }
       case 'steal': {
+        const p = eng.playersById[ev.playerId];
         if (ev.team === 0) {
-          const p = eng.playersById[ev.playerId];
-          say(`Won back by ${p?.name ?? userS}!`, 'good', 1700);
+          if (ev.kind === 'smother') say(`${p?.name ?? 'Your keeper'} races out and claims it!`, 'good', 1700);
+          else say(`Won back by ${p?.name ?? userS}!`, 'good', 1700);
           snd('tackle', 0.3);
+        } else if (ev.kind === 'smother') {
+          say(`${p?.name ?? 'The keeper'} rushes out and smothers it!`, 'warn', 1700);
         }
         break;
       }
@@ -730,22 +765,27 @@ function processEvents(evs) {
 function buildInput() {
   const k = app.keys;
   const inp = app.input;
-  let mx = 0;
-  let mz = 0;
-  // The camera sits behind the user's goal and faces +z, so screen-right is
-  // world -x. Map A / left to +x and D / right to -x to match what you see.
-  if (k.has('KeyA') || k.has('ArrowLeft')) mx += 1;
-  if (k.has('KeyD') || k.has('ArrowRight')) mx -= 1;
-  if (k.has('KeyW') || k.has('ArrowUp')) mz += 1;
-  if (k.has('KeyS') || k.has('ArrowDown')) mz -= 1;
+  // Screen-relative intent: sx = right, sy = up.
+  let sx = 0;
+  let sy = 0;
+  if (k.has('KeyD') || k.has('ArrowRight')) sx += 1;
+  if (k.has('KeyA') || k.has('ArrowLeft')) sx -= 1;
+  if (k.has('KeyW') || k.has('ArrowUp')) sy += 1;
+  if (k.has('KeyS') || k.has('ArrowDown')) sy -= 1;
   let sprint = k.has('ShiftLeft') || k.has('ShiftRight');
   if (app.touch?.active) {
-    mx = app.touch.mx;
-    mz = app.touch.mz;
-    if (Math.hypot(mx, mz) > 0.94) sprint = true;
+    sx = app.touch.sx;
+    sy = app.touch.sy;
+    if (Math.hypot(sx, sy) > 0.94) sprint = true;
   }
-  const len = Math.hypot(mx, mz);
-  if (len > 1) { mx /= len; mz /= len; }
+  const len = Math.hypot(sx, sy);
+  if (len > 1) { sx /= len; sy /= len; }
+  // The view maps screen directions to the pitch so the controls match the
+  // chosen camera: side-on cameras keep right = +z and up = +x; End to End
+  // turns the controls with the camera (up = +z, right = -x).
+  const axes = app.view ? app.view.inputToWorld(sx, sy) : { mx: sy, mz: sx };
+  const mx = axes.mx;
+  const mz = axes.mz;
   return {
     mx, mz, sprint,
     pass: inp.passEdge,
@@ -754,6 +794,7 @@ function buildInput() {
     shootHeld: inp.shootHeld,
     shootDown: inp.shootDownEdge,
     shootUp: inp.shootUpEdge,
+    shotType: inp.shotType,
   };
 }
 
@@ -828,11 +869,32 @@ function toggleSound() {
   render();
 }
 
+/** Saved camera settings, always present and clean. */
+function cameraSettings() {
+  if (!app.save.settings.camera) app.save.settings.camera = normalizeCameraSettings();
+  return app.save.settings.camera;
+}
+
+/** Push the camera settings to the live view (takes effect on the next frame). */
+function applyCameraSettings() {
+  if (app.view?.setCameraSettings) app.view.setCameraSettings(cameraSettings());
+}
+
+/** Close the camera panel: back to the pause menu when it was opened there. */
+function closeCamera() {
+  const md = app.ui.modal;
+  if (!md || md.type !== 'camera') return;
+  app.ui.modal = md.from === 'pause' && app.match ? { type: 'pause' } : null;
+  app.sfx.back();
+  render();
+}
+
 function handleEsc() {
   const t = document.activeElement;
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) { t.blur(); return; }
   const md = app.ui.modal;
   if (md) {
+    if (md.type === 'camera') { closeCamera(); return; }
     if (md.type === 'pause') { app.ui.modal = null; resetInput(); app.sfx.back(); render(); return; }
     if (CLOSABLE.has(md.type)) { app.ui.modal = null; app.sfx.back(); render(); }
     return;
@@ -877,6 +939,41 @@ function handleAction(action, el, e) {
       if (hud) hud.classList.toggle('touch-on');
       app.sfx.click();
       render();
+      break;
+    }
+
+    // ---- Camera settings (FC 26 style) -------------------------------------
+    case 'open-camera':
+      openModal({ type: 'camera', from: el.dataset.from || 'top' });
+      app.sfx.click();
+      render();
+      break;
+    case 'close-camera':
+      closeCamera();
+      break;
+    case 'cam-type': {
+      const cam = cameraSettings();
+      if (CAMERA_TYPES[el.dataset.id]) {
+        cam.type = el.dataset.id;
+        persist(); applyCameraSettings(); app.sfx.click(); render();
+      }
+      break;
+    }
+    case 'cam-custom': {
+      cameraSettings().custom = el.dataset.value === '1';
+      persist(); applyCameraSettings(); app.sfx.click(); render();
+      break;
+    }
+    case 'cam-power': {
+      cameraSettings().powerZoom = el.dataset.value === '1';
+      persist(); applyCameraSettings(); app.sfx.click(); render();
+      break;
+    }
+    case 'cam-reset': {
+      const cam = cameraSettings();
+      // Keep the chosen camera, reset the sliders and options to standard.
+      Object.assign(cam, normalizeCameraSettings({ type: cam.type }));
+      persist(); applyCameraSettings(); app.sfx.click(); render();
       break;
     }
 
@@ -1258,6 +1355,23 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('input', (e) => {
+  // Camera sliders update live without re-rendering the panel (a re-render
+  // would drop the drag). The label and the pitch preview change at once.
+  const camKey = e.target?.dataset?.camRange;
+  if (camKey) {
+    const v = Math.round(Number(e.target.value));
+    if (!Number.isFinite(v)) return;
+    const cam = cameraSettings();
+    cam[camKey] = v;
+    const valEl = document.querySelector(`[data-cam-val="${camKey}"]`);
+    if (valEl) valEl.textContent = String(v);
+    const min = Number(e.target.min) || 0;
+    const max = Number(e.target.max) || 20;
+    e.target.style.setProperty('--p', `${Math.max(0, Math.min(100, ((v - min) / Math.max(1, max - min)) * 100))}%`);
+    persist();
+    applyCameraSettings();
+    return;
+  }
   const bind = e.target?.dataset?.bind;
   if (!bind) return;
   const v = e.target.value;
@@ -1284,8 +1398,18 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (app.ui.screen !== 'match' || typing) return;
+  const shotType = SHOT_KEY_TO_TYPE[e.code];
   if (e.repeat) {
-    if (['Space', 'KeyF', 'KeyQ', 'KeyV', 'KeyP', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+    if (shotType || ['Space', 'KeyQ', 'KeyV', 'KeyP', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+    return;
+  }
+  if (shotType) {
+    // Hold any shot key to charge, release in the green zone for a timed finish.
+    app.input.shotType = shotType;
+    app.input.shotKey = e.code;
+    app.input.shootHeld = true;
+    app.input.shootDownEdge = true;
+    e.preventDefault();
     return;
   }
   switch (e.code) {
@@ -1293,11 +1417,6 @@ document.addEventListener('keydown', (e) => {
     case 'ArrowUp': case 'ArrowDown': case 'ArrowLeft': case 'ArrowRight':
     case 'ShiftLeft': case 'ShiftRight':
       app.keys.add(e.code);
-      e.preventDefault();
-      break;
-    case 'KeyF':
-      app.input.shootHeld = true;
-      app.input.shootDownEdge = true;
       e.preventDefault();
       break;
     case 'Space':
@@ -1327,7 +1446,7 @@ document.addEventListener('keydown', (e) => {
 
 document.addEventListener('keyup', (e) => {
   app.keys.delete(e.code);
-  if (e.code === 'KeyF' && app.input.shootHeld) {
+  if (SHOT_KEY_TO_TYPE[e.code] && app.input.shootHeld && app.input.shotKey === e.code) {
     app.input.shootHeld = false;
     app.input.shootUpEdge = true;
   }
@@ -1350,6 +1469,7 @@ function init() {
   app.sfx.setEnabled(app.save.settings.sound !== false);
   try {
     app.view = new MatchView($('stage-canvas'));
+    app.view.setCameraSettings(cameraSettings());
   } catch (err) {
     console.error('WebGL could not start:', err);
     app.view = null;

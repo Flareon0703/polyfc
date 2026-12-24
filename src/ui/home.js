@@ -4,7 +4,8 @@ import { CLUBS, CLUB_IDS, CLUB_LIST, getRivalryBetween, prestigeStars } from '..
 import { PLAYSTYLES, STYLE_ORDER, styleEdge } from '../data/playstyles.js';
 import { DIFFICULTIES } from '../data/origins.js';
 import { NATIONS } from '../data/nations.js';
-import { GAMEPLAY_PRESETS, PRESET_ORDER } from '../data/gameplay.js';
+import { GAMEPLAY_PRESETS, PRESET_ORDER, SHOT_TYPES, SHOT_TYPE_ORDER } from '../data/gameplay.js';
+import { cameraType, normalizeCameraSettings } from '../data/cameras.js';
 import { computeTable } from '../engine/league.js';
 import {
   crest, icon, stylePill, rivalryStrip, prestige, rivalryBadge, styleEdgeChip, esc, bar, emptyState,
@@ -121,7 +122,7 @@ export function homeScreen(app) {
         <p>Choose any two clubs, pick your playstyle and difficulty, then play. No table, no pressure, just the game.</p>
         <ul class="mode-list">
           <li>${icon('check', 14)} Any club against any club</li>
-          <li>${icon('check', 14)} 2 to 6 minute matches with a live camera</li>
+          <li>${icon('check', 14)} 2 to 6 minute matches with FC-style camera settings and goal celebrations</li>
           <li>${icon('check', 14)} Casual, Pro or Legend opponents</li>
           <li>${icon('check', 14)} Keyboard or touch controls</li>
         </ul>
@@ -182,6 +183,11 @@ export function freeplaySetupScreen(app) {
   const rivalry = getRivalryBetween(club.id, opp.id);
   const edge = styleEdge(fp.styleId, opp.playstyle);
   const oppStyle = PLAYSTYLES[opp.playstyle];
+  const shotKeys = SHOT_TYPE_ORDER
+    .map((id) => `<kbd>${SHOT_TYPES[id].key}</kbd> ${id === 'normal' ? 'shoot' : SHOT_TYPES[id].id}`)
+    .join(' · ');
+  const cam = normalizeCameraSettings(app.save.settings.camera);
+  const camType = cameraType(cam.type);
 
   const clubTile = (c, selected, action, otherId) => {
     const isOther = c.id === otherId;
@@ -275,11 +281,21 @@ export function freeplaySetupScreen(app) {
             <p class="opt-desc"><b>${esc(preset.tagline)}.</b> ${esc(preset.desc)}</p>
           </div>
 
+          <div class="opt-block">
+            <label class="opt-label">Camera</label>
+            <div class="cam-setup-row">
+              <span class="cam-setup-val"><b>${esc(camType.name)}</b><small>${cam.custom ? 'Custom settings' : 'Default settings'}</small></span>
+              <button class="btn btn-ghost btn-sm" data-action="open-camera" data-from="setup">${icon('tv', 14)} Change</button>
+            </div>
+            <p class="opt-desc">${esc(camType.desc)} You can also change the camera from the pause menu in any match.</p>
+          </div>
+
           <div class="controls-mini">
             <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows <span>move</span></div>
             <div><kbd>Shift</kbd> <span>sprint</span> · <kbd>Space</kbd> <span>pass / tackle</span></div>
             <div><kbd>V</kbd> or <kbd>Shift</kbd>+<kbd>Space</kbd> <span>through ball</span></div>
-            <div><kbd>F</kbd> hold, release in green <span>timed finish</span> · tap <span>slide</span> · <kbd>Q</kbd> <span>switch</span></div>
+            <div>${shotKeys}</div>
+            <div>Hold a shot key, release in green <span>timed finish</span> · tap <kbd>F</kbd> <span>slide</span> · <kbd>Q</kbd> <span>switch</span></div>
             <div><kbd>Esc</kbd> <span>pause</span> · On phones, use the on-screen stick and buttons</div>
           </div>
 

@@ -95,13 +95,20 @@ export class Sfx {
     }
   }
   goal() {
-    // Crowd roar swell.
-    this.noise({ dur: 2.2, gain: 0.42, freq: 420, q: 0.35, sweepTo: 900 });
-    this.noise({ dur: 2.0, gain: 0.26, freq: 1500, q: 0.5, delay: 0.1 });
-    [392, 523, 659, 784].forEach((f, i) => this.tone({ freq: f, type: 'triangle', dur: 0.5, gain: 0.12, delay: 0.08 + i * 0.09 }));
+    // Crowd roar swell, a short terrace horn and a bright fanfare.
+    this.noise({ dur: 2.8, gain: 0.44, freq: 380, q: 0.35, sweepTo: 950 });
+    this.noise({ dur: 2.6, gain: 0.28, freq: 1500, q: 0.5, delay: 0.12 });
+    this.noise({ dur: 1.8, gain: 0.16, freq: 2400, q: 0.7, delay: 0.35 });
+    [392, 523, 659, 784].forEach((f, i) => this.tone({ freq: f, type: 'triangle', dur: 0.55, gain: 0.11, delay: 0.05 + i * 0.09 }));
+    [196, 247, 294].forEach((f) => this.tone({ freq: f, to: f * 1.01, type: 'sawtooth', dur: 0.85, gain: 0.055, delay: 0.22 }));
+  }
+  timed() {
+    this.tone({ freq: 1175, type: 'triangle', dur: 0.09, gain: 0.13 });
+    this.tone({ freq: 1568, type: 'sine', dur: 0.16, gain: 0.12, delay: 0.07 });
   }
   crowd(mood = 'cheer') {
     if (mood === 'cheer') this.noise({ dur: 1.4, gain: 0.3, freq: 520, q: 0.4, sweepTo: 820 });
+    else if (mood === 'ooh') this.noise({ dur: 0.9, gain: 0.24, freq: 640, q: 0.5, sweepTo: 250 });
     else this.noise({ dur: 1.2, gain: 0.2, freq: 260, q: 0.4, sweepTo: 180 });
   }
   fulltime() { this.whistle(true); }

@@ -4,7 +4,7 @@
 import {
   FIELD, clamp, dist2, baseSpeed, staminaFactor, laneStats, norm2,
 } from './match-helpers.js';
-import { TIMED_ZONE } from '../data/gameplay.js';
+import { TIMED_ZONE, SHOT_TYPES } from '../data/gameplay.js';
 
 export default {
   // -----------------------------------------------------------------------
@@ -23,8 +23,12 @@ export default {
 
     if (hasBall) {
       // Only a shoot press that started while this player had the ball can
-      // release a shot; holding F off the ball and releasing on possession does nothing.
-      if (input.shootDown) this.userShootArmed = true;
+      // release a shot; holding a shoot key off the ball and releasing on
+      // possession does nothing. Each shoot button sets the shot type.
+      if (input.shootDown) {
+        this.userShootArmed = true;
+        this.userShotType = SHOT_TYPES[input.shotType] ? input.shotType : 'normal';
+      }
       if (input.shootHeld) this.userCharge = Math.min(1, this.userCharge + dt / 0.8);
       if (input.shootUp) {
         const armed = this.userShootArmed || this.userCharge > 0.01;
@@ -33,8 +37,9 @@ export default {
           // Timed finishing: release inside the green window for a cleaner strike.
           const timed = this.userCharge >= TIMED_ZONE.min && this.userCharge <= TIMED_ZONE.max;
           const charge = Math.max(0.22, this.userCharge);
+          const shotType = SHOT_TYPES[this.userShotType] ? this.userShotType : 'normal';
           this.userCharge = 0;
-          this.shoot(p, charge, input.mx, false, { timed });
+          this.shoot(p, charge, input.mx, false, { timed, shotType });
         }
       } else if (input.through) {
         this.userThroughPass(p, input);
@@ -286,6 +291,7 @@ export default {
     b.shotBy = null;
     b.shotTeam = null;
     b.assistCandidate = null;
+    b.curve = 0;
     b.vx = ux * speed;
     b.vz = uz * speed;
     b.vy = vy;
@@ -314,6 +320,7 @@ export default {
 
   shoot(p, charge = 0.5, aimX = 0, isAI = false, opts = {}) {
     const timed = !!opts.timed && !isAI;
+    const shotType = SHOT_TYPES[opts.shotType] ? opts.shotType : 'normal';
     const b = this.ball;
     const dir = p.attackDir;
     const goalZ = dir * FIELD.halfL;
@@ -338,38 +345,83 @@ export default {
       targetX = clamp(aimX * 2.6 + p.dirX * 0.55 + noAimJitter, -FIELD.goalHalfW + 0.62, FIELD.goalHalfW - 0.62);
     }
 
-    let ux = (targetX - p.x);
-    let uz = (goalZ - p.z);
-    const ul = Math.hypot(ux, uz) || 1;
-    ux /= ul; uz /= ul;
-
     const pressure = this.pressureCount(p.teamIndex, p.x, p.z, 2.4);
     const tidy = clamp((p.attrs.shooting / 100) * (0.8 + 0.2 * staminaFactor(p)), 0.2, 1);
+    const typeError = shotType === 'power' ? 1.42 : shotType === 'chip' ? 0.86 : shotType === 'curve' ? 1.12 : 1;
     let err = (isAI ? 0.26 : 0.105) * (1.38 - tidy)
       * (1 + pressure * 0.32 + dGoal * 0.017 + (1 - staminaFactor(p)) * 0.6)
-      * (this.preset?.shotError ?? 1);
+      * (this.preset?.shotError ?? 1) * typeError;
     if (isAI) {
       if (p.teamIndex === 1) err /= this.diff.aiAccuracy;
     } else {
       err /= this.diff.userAssist;
       if (timed) err *= 0.62; // green timed finish: much tighter spread
     }
+
+    // Speed and loft depend on the shot button. Curve shots also bend in the
+    // air (lateral acceleration applied by updateBall), starting slightly
+    // off-target so they curl back toward the aim point.
+    let speed;
+    let vy;
+    let curveAccel = 0;
+    let aimTargetX = targetX;
+    if (isAI) {
+      if (shotType === 'chip') {
+        vy = clamp(8.4 + dGoal * 0.06 + this.rng() * 1.0, 8.6, 11);
+        const tof = (2 * vy) / 20;
+        speed = clamp((dGoal / Math.max(0.35, tof)) * 1.06, 10, 23);
+      } else {
+        speed = 23 + p.attrs.shooting * 0.07 + this.rng() * 2.5;
+        if (shotType === 'power') speed *= 1.16;
+        if (shotType === 'curve') speed *= 0.97;
+        if (dGoal > 17) vy = this.rng() < 0.4 ? 2.8 + this.rng() * 1.5 : 0.7 + this.rng() * 1.3;
+        else vy = 0.5 + this.rng() * 1.3;
+        if (shotType === 'power') vy *= 0.72;
+      }
+      if (p.teamIndex === 1) speed *= Math.sqrt(this.diff.aiAccuracy);
+    } else if (shotType === 'chip') {
+      // Slow lofted shot that drops under the bar. It sails over a keeper who
+      // has rushed off his line but is an easy catch if he stays home.
+      vy = clamp(8.2 + charge * 1.8 + dGoal * 0.05, 8.4, 11.5);
+      const tof = (2 * vy) / 20;
+      speed = clamp((dGoal / Math.max(0.35, tof)) * 1.07, 10, 26);
+    } else {
+      speed = 20.5 + p.attrs.shooting * 0.06 + 8.5 * charge;
+      if (shotType === 'power') {
+        speed += 5.5 + charge * 2.0;
+        vy = 0.5 + charge * 1.05;
+      } else if (shotType === 'curve') {
+        speed *= 0.96;
+        vy = dGoal > 19 ? 1.5 + charge * 1.6 : 0.65 + charge * 1.35;
+      } else {
+        vy = dGoal > 19 ? 1.6 + charge * 1.8 : 0.7 + charge * 1.5;
+      }
+    }
+
+    if (shotType === 'curve') {
+      const tof = Math.min(1.0, dGoal / Math.max(speed, 8));
+      const bend = clamp(8.5 + charge * 6 + (p.attrs.shooting - 60) * 0.05, 8, 15);
+      // Bend away from the keeper when possible, so the ball curls past him.
+      let side = Math.sign(targetX) || 1;
+      if (gk) {
+        const off = targetX - gk.x;
+        side = Math.abs(off) > 0.25 ? Math.sign(off) : (this.rng() < 0.5 ? -1 : 1);
+      }
+      curveAccel = side * bend;
+      const shift = Math.min(2.5, 0.46 * bend * tof * tof);
+      aimTargetX = clamp(targetX - side * shift, -FIELD.goalHalfW - 0.2, FIELD.goalHalfW + 0.2);
+    }
+
+    let ux = (aimTargetX - p.x);
+    let uz = (goalZ - p.z);
+    const ul = Math.hypot(ux, uz) || 1;
+    ux /= ul; uz /= ul;
+
     const a = (this.rng() * 2 - 1) * Math.max(0.006, err);
     const cs = Math.cos(a);
     const sn = Math.sin(a);
     const rx = ux * cs - uz * sn;
     const rz = ux * sn + uz * cs;
-
-    let speed;
-    let vy;
-    if (isAI) {
-      speed = (23 + p.attrs.shooting * 0.07 + this.rng() * 2.5) * (p.teamIndex === 1 ? Math.sqrt(this.diff.aiAccuracy) : 1);
-      if (dGoal > 17) vy = this.rng() < 0.4 ? 2.8 + this.rng() * 1.5 : 0.7 + this.rng() * 1.3;
-      else vy = 0.5 + this.rng() * 1.3;
-    } else {
-      speed = 20.5 + p.attrs.shooting * 0.06 + 8.5 * charge;
-      vy = dGoal > 19 ? 1.6 + charge * 1.8 : 0.7 + charge * 1.5;
-    }
 
     // Key pass & assist candidate from the last completed pass.
     const lcp = this.lastCompletedPass;
@@ -401,7 +453,9 @@ export default {
     b.shotTeam = p.teamIndex;
     b.shotSeq = (b.shotSeq ?? 0) + 1;
     b.shotRange = dGoal;
+    b.shotType = shotType;
     b.lastSavedSeq = null;
+    b.curve = curveAccel;
     b.vx = rx * speed;
     b.vz = rz * speed;
     b.vy = vy;
@@ -413,7 +467,7 @@ export default {
 
     this.teamInPossession = p.teamIndex;
     this.userCharge = 0;
-    this.emit({ type: 'shot', playerId: p.id, team: p.teamIndex, user: !isAI, timed });
+    this.emit({ type: 'shot', playerId: p.id, team: p.teamIndex, user: !isAI, timed, shotType });
   },
 
   markShotOnTarget(shooter) {
@@ -441,6 +495,7 @@ export default {
     b.vx = (this.rng() - 0.5) * 10;
     b.vz = dir * (17 + this.rng() * 4);
     b.vy = 5.2 + this.rng() * 1.2;
+    b.curve = 0;
     b.y = Math.max(b.y, FIELD.ballR + 0.05);
     b.pickupLockId = p.id;
     b.pickupLockUntil = this.time + 0.45;
@@ -596,7 +651,7 @@ export default {
     const b = this.ball;
     const prevTeam = this.teamInPossession;
     b.owner = p;
-    b.vx = 0; b.vy = 0; b.vz = 0;
+    b.vx = 0; b.vy = 0; b.vz = 0; b.curve = 0;
     b.y = FIELD.ballR;
     b.inPass = false;
     b.passTeam = null;

@@ -35,11 +35,14 @@ export class MatchCore {
     this.halfDone = false;
     this.phase = 'play'; // play | goal | halftime | fulltime
     this.goalTimer = 0;
+    this.celebration = null;
+    this.lastGoal = null;
     this.kickoffTeam = 0;
     this.secondHalfKickoffTeam = 1;
     this.activeId = null;
     this.userCharge = 0;
     this.userShootArmed = false;
+    this.userShotType = 'normal';
     this.manualSwitchTimer = 0;
     this.callCooldown = 0;
     this.forcePass = null;
@@ -55,7 +58,7 @@ export class MatchCore {
       owner: null, inPass: false, passTeam: null, passTargetId: null, passFromId: null,
       passKind: null, passTargetX: 0, passTargetZ: 0, isShot: false, shotBy: null, shotTeam: null, shotSeq: 0,
       shotRange: 0, assistCandidate: null, lastTouchTeam: null, lastTouchId: null,
-      pickupLockId: null, pickupLockUntil: 0, lastSavedSeq: null,
+      pickupLockId: null, pickupLockUntil: 0, lastSavedSeq: null, curve: 0,
     };
 
     this.teams = [config.userTeam, config.oppTeam].map((cfg, index) => {
@@ -195,8 +198,10 @@ export class MatchCore {
     this.phase = 'play';
     this.userCharge = 0;
     this.userShootArmed = false;
+    this.userShotType = 'normal';
     this.forcePass = null;
     this.setPiece = null;
+    this.celebration = null;
     this.lastCompletedPass = null;
     this.callCooldown = 0;
     this.manualSwitchTimer = 0;
@@ -206,7 +211,7 @@ export class MatchCore {
     b.shotBy = null; b.shotTeam = null; b.assistCandidate = null;
     b.pickupLockId = null; b.lastSavedSeq = null;
     b.lastTouchTeam = null; b.lastTouchId = null;
-    b.vx = 0; b.vy = 0; b.vz = 0; b.x = 0; b.z = 0; b.y = FIELD.ballR;
+    b.vx = 0; b.vy = 0; b.vz = 0; b.x = 0; b.z = 0; b.y = FIELD.ballR; b.curve = 0;
 
     for (const team of this.teams) {
       const dir = team.attackDir;
@@ -220,7 +225,9 @@ export class MatchCore {
         p.dirX = 0; p.dirZ = dir;
         p.lungeTimer = 0; p.slideTimer = 0; p.slideResolved = false; p.slideSucceeded = false;
         p.lungeResolved = false; p.stunTimer = 0; p.tackleCooldown = 0; p.kickTimer = 0;
-        p.diveTimer = 0; p.holdTimer = 0; p.controlUntil = 0; p.celebrate = false;
+        p.diveTimer = 0; p.holdTimer = 0; p.controlUntil = 0;
+        p.celebrate = false; p.celebrateMode = null; p.celebrateTX = 0; p.celebrateTZ = 0; p.dejected = false;
+        p.shotReadTimer = 0; p.shotSeqSeen = null;
         p.decisionTimer = 0.2 + this.rng() * 0.3;
         p.sprinting = false;
       }
@@ -286,6 +293,7 @@ export class MatchCore {
       this.time += dt;
       this.elapsed += dt;
       this.goalTimer -= dt;
+      this.updateCelebration(dt);
       if (this.goalTimer <= 0) {
         this.resetKickoff(this.kickoffTeam);
       }
@@ -327,6 +335,147 @@ export class MatchCore {
     if (pt !== null) this.teams[pt].stats.possession += dt;
 
     this.updateActiveSelection(false);
+  }
+
+  // -------------------------------------------------------------------------
+  // Goal celebration
+  // -------------------------------------------------------------------------
+
+  // During the goal pause the scorer runs for the corner flag, drops into a
+  // knee slide, then stands with his arms out while team-mates sprint over to
+  // mob him. The rest of his team jumps on the spot and the conceding side
+  // slumps. The ball keeps moving so it drops into the net instead of hanging
+  // in mid-air.
+  updateCelebration(dt) {
+    this.updateGoalNetBall(dt);
+    const cel = this.celebration;
+    if (!cel) return;
+    cel.t += dt;
+    const halfW = FIELD.halfW;
+    const halfL = FIELD.halfL;
+    const scorer = cel.scorerId ? this.playersById[cel.scorerId] : null;
+
+    if (scorer && scorer.celebrate) {
+      if (scorer.celebrateMode === 'run') {
+        const dx = scorer.celebrateTX - scorer.x;
+        const dz = scorer.celebrateTZ - scorer.z;
+        const d = Math.hypot(dx, dz) || 0.001;
+        if (cel.t >= 1.15 || d < 1.3) {
+          // Drop into a knee slide along the current run.
+          const ux = dx / d;
+          const uz = dz / d;
+          scorer.celebrateMode = 'slide';
+          cel.slideAt = cel.t;
+          cel.slideVx = ux * 6.4;
+          cel.slideVz = uz * 6.4;
+          scorer.dirX = ux; scorer.dirZ = uz;
+        } else {
+          const sp = Math.min(6.3, 2.4 + cel.t * 5.6);
+          scorer.vx = (dx / d) * sp;
+          scorer.vz = (dz / d) * sp;
+          scorer.x = clamp(scorer.x + scorer.vx * dt, -halfW + 1.1, halfW - 1.1);
+          scorer.z = clamp(scorer.z + scorer.vz * dt, -halfL + 1.2, halfL - 1.2);
+          scorer.dirX = dx / d; scorer.dirZ = dz / d;
+          scorer.sprinting = true;
+        }
+      }
+      if (scorer.celebrateMode === 'slide') {
+        const since = cel.t - (cel.slideAt ?? cel.t);
+        const fade = Math.exp(-3.1 * since);
+        scorer.vx = (cel.slideVx ?? 0) * fade;
+        scorer.vz = (cel.slideVz ?? 0) * fade;
+        scorer.x = clamp(scorer.x + scorer.vx * dt, -halfW + 1.1, halfW - 1.1);
+        scorer.z = clamp(scorer.z + scorer.vz * dt, -halfL + 1.2, halfL - 1.2);
+        scorer.dirX = (cel.slideVx ?? 0) / 6.4;
+        scorer.dirZ = (cel.slideVz ?? 0) / 6.4;
+        scorer.sprinting = false;
+        if (since > 0.72 || Math.hypot(scorer.vx, scorer.vz) < 0.8) {
+          scorer.celebrateMode = 'arms';
+          scorer.vx = 0; scorer.vz = 0;
+        }
+      }
+    }
+
+    // Team-mates sprint to a ring around the scorer and bounce there.
+    const mates = cel.mobIds ?? [];
+    for (let i = 0; i < mates.length; i++) {
+      const m = this.playersById[mates[i]];
+      if (!m || !m.celebrate || m.celebrateMode !== 'mob') continue;
+      const sx = scorer ? scorer.x : m.x;
+      const sz = scorer ? scorer.z : m.z;
+      const ang = (i / Math.max(1, mates.length)) * Math.PI * 2 + 0.5 + cel.t * 0.35;
+      const tx = clamp(sx + Math.cos(ang) * 1.75, -halfW + 1.2, halfW - 1.2);
+      const tz = clamp(sz + Math.sin(ang) * 1.75, -halfL + 1.3, halfL - 1.3);
+      const dx = tx - m.x;
+      const dz = tz - m.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 0.55 || cel.t > 3.05) {
+        m.celebrateMode = 'jump';
+        m.vx = 0; m.vz = 0; m.sprinting = false;
+      } else {
+        const sp = Math.min(7.0, 2.4 + d * 1.3);
+        m.vx = (dx / d) * sp;
+        m.vz = (dz / d) * sp;
+        m.x = clamp(m.x + m.vx * dt, -halfW + 1.1, halfW - 1.1);
+        m.z = clamp(m.z + m.vz * dt, -halfL + 1.2, halfL - 1.2);
+        m.dirX = dx / d; m.dirZ = dz / d;
+        m.sprinting = d > 3;
+      }
+    }
+
+    // Everyone else in the scoring team turns to face the scorer and jumps.
+    for (const p of this.players) {
+      if (p.teamIndex !== cel.team) continue;
+      if (p.celebrateMode === 'run' || p.celebrateMode === 'slide' || p.celebrateMode === 'mob') continue;
+      p.vx = 0; p.vz = 0; p.sprinting = false;
+      if (scorer && p !== scorer) {
+        const dx = scorer.x - p.x;
+        const dz = scorer.z - p.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.01) { p.dirX = dx / d; p.dirZ = dz / d; }
+      }
+    }
+  }
+
+  updateGoalNetBall(dt) {
+    const b = this.ball;
+    const g = this.lastGoal;
+    if (!g) return;
+    const dir = this.teams[g.team].attackDir;
+    const goalZ = dir * FIELD.halfL;
+    const backZ = goalZ + dir * (FIELD.goalDepth - 0.42);
+    const sideX = FIELD.goalHalfW - 0.3;
+    b.vy -= 20 * dt;
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    b.z += b.vz * dt;
+    if (b.y < FIELD.ballR) {
+      b.y = FIELD.ballR;
+      b.vy = b.vy < -1.6 ? -b.vy * 0.42 : 0;
+      const roll = Math.exp(-2.4 * dt);
+      b.vx *= roll; b.vz *= roll;
+    }
+    if (b.y > FIELD.goalH - 0.25) {
+      b.y = FIELD.goalH - 0.25;
+      if (b.vy > 0) b.vy = -b.vy * 0.2;
+    }
+    if ((b.z - backZ) * dir > 0) {
+      b.z = backZ;
+      if (b.vz * dir > 0) b.vz = -b.vz * 0.12;
+      b.vx *= 0.55;
+    }
+    // Keep the ball inside the net instead of rolling back out onto the pitch.
+    if ((b.z - goalZ) * dir < 0.15) {
+      b.z = goalZ + dir * 0.15;
+      if (b.vz * dir < 0) b.vz = 0;
+    }
+    if (Math.abs(b.x) > sideX) {
+      const s = Math.sign(b.x) || 1;
+      b.x = s * sideX;
+      if (b.vx * s > 0) b.vx = -b.vx * 0.15;
+    }
+    if (b.y <= FIELD.ballR + 0.001 && Math.abs(b.vy) < 0.6) b.vy = 0;
+    b.curve = 0;
   }
 
   // -------------------------------------------------------------------------
@@ -400,6 +549,7 @@ export class MatchCore {
       if (p.tackleCooldown > 0) p.tackleCooldown = Math.max(0, p.tackleCooldown - dt);
       if (p.kickTimer > 0) p.kickTimer = Math.max(0, p.kickTimer - dt);
       if (p.diveTimer > 0) p.diveTimer = Math.max(0, p.diveTimer - dt);
+      if (p.shotReadTimer > 0) p.shotReadTimer = Math.max(0, p.shotReadTimer - dt);
     }
   }
 

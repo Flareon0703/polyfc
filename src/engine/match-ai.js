@@ -4,7 +4,7 @@
 // Methods are mixed into MatchEngine.prototype by match.js.
 
 import {
-  FIELD, BASE_X, clamp, dist2, baseSpeed, staminaFactor, laneStats, norm2,
+  FIELD, BASE_X, clamp, dist2, baseSpeed, staminaFactor, laneStats, norm2, keeperSkill,
 } from './match-helpers.js';
 
 export default {
@@ -446,7 +446,19 @@ export default {
     if (Math.abs(p.x) > 13.5) shotProb *= 0.6;
     if (p.role === 'DEF') shotProb *= 0.3;
     if (!setHold && this.rng() < shotProb) {
-      this.shoot(p, 0.62, 0, true);
+      const oppGk = this.teams[1 - t.index].gk;
+      const gkOut = oppGk ? Math.abs(oppGk.z - oppGoalZ) : 0;
+      const roll = this.rng();
+      // Weighted pick so every shot type turns up in normal play: the chip
+      // only shows when the keeper is off his line.
+      const chipW = gkOut > 5.2 && dGoal > 6 && dGoal < 20 ? 0.18 : 0;
+      const powerW = dGoal > 9.5 ? 0.22 : 0;
+      const curveW = dGoal < 21 ? 0.24 : 0;
+      let shotType = 'normal';
+      if (roll < chipW) shotType = 'chip';
+      else if (roll < chipW + powerW) shotType = 'power';
+      else if (roll < chipW + powerW + curveW) shotType = 'curve';
+      this.shoot(p, 0.62, 0, true, { shotType });
       return true;
     }
 
@@ -603,30 +615,83 @@ export default {
     let urgent = false;
     let mul = 1.1;
 
-    // Shot incoming: move to the predicted crossing point.
+    // Shot incoming: move to the predicted crossing point. A keeper caught off
+    // his line needs a beat to read the shot, then backpedals instead of
+    // sprinting, so a chip over him has time to drop in.
     if (b.isShot && b.shotTeam !== gk.teamIndex && Math.abs(b.vz) > 1) {
       const tof = (ownGoalZ - b.z) / b.vz;
-      if (tof > 0 && tof < 1.1) {
-        const crossX = b.x + b.vx * tof;
-        targetX = clamp(crossX, -(FIELD.goalHalfW + 1.0), FIELD.goalHalfW + 1.0);
+      if (tof > 0 && tof < 1.4) {
+        const t = Math.min(tof, 1.0);
+        targetX = clamp(b.x + b.vx * t + 0.5 * (b.curve ?? 0) * t * t, -(FIELD.goalHalfW + 1.0), FIELD.goalHalfW + 1.0);
         targetZ = ownGoalZ + dir * 1.15;
-        urgent = true;
-        mul = 1.6;
+        const offLine = Math.abs(gk.z - ownGoalZ);
+        if (gk.shotSeqSeen !== b.shotSeq) {
+          gk.shotSeqSeen = b.shotSeq;
+          gk.shotReadTimer = offLine > 2.2 ? Math.min(0.45, tof * 0.55) : 0;
+        }
+        if (gk.shotReadTimer > 0) {
+          this.steer(gk, gk.x, gk.z, 1, false, 0.2, dt);
+          gk.sprinting = false;
+          return;
+        }
+        urgent = offLine <= 2.2;
+        mul = offLine <= 2.2 ? 1.6 : 0.72;
       }
     }
 
-    // Loose ball in the box: come and claim it (not a shot flying wide).
-    if (!b.owner && !b.inPass && !b.isShot && ballProg < 11 && Math.abs(b.x) < FIELD.boxHalfW) {
-      let nearest = null;
-      let nd = Infinity;
+    // Keeper knowledge: better keepers sense danger earlier and come out
+    // further to close the shooting angle.
+    const knowledge = keeperSkill(gk);
+    const carrier = b.owner && b.owner.teamIndex !== gk.teamIndex ? b.owner : null;
+
+    // Sweeper-keeper: an opponent running at goal in shooting range brings the
+    // keeper off his line to narrow the angle and smother the ball at his feet.
+    // Set-piece takers are left alone, and a stunned keeper cannot react.
+    if (carrier && !this.setPiece && gk.stunTimer <= 0) {
+      const carrierProg = (carrier.z - ownGoalZ) * dir;
+      const lateral = Math.abs(carrier.x);
+      const towardGoal = ((-carrier.x) * carrier.dirX + (ownGoalZ - carrier.z) * carrier.dirZ) > 0;
+      if (carrierProg > 0.8 && carrierProg < 16 && lateral < 12 && (towardGoal || carrierProg < 9.5)) {
+        const standOff = clamp(1.2 + (16 - carrierProg) * (0.34 + knowledge * 0.26), 2.0, 8.8);
+        const advance = Math.min(standOff, Math.max(0.9, carrierProg - 0.45));
+        targetZ = ownGoalZ + dir * advance;
+        targetX = clamp(
+          carrier.x * clamp(advance / Math.max(carrierProg, 1.2), 0, 0.9),
+          -(FIELD.goalHalfW + 1.8), FIELD.goalHalfW + 1.8,
+        );
+        urgent = carrierProg < 11.5;
+        mul = 1.22 + knowledge * 0.28;
+        const gap = Math.hypot(gk.x - b.x, gk.z - b.z);
+        if (gap < 1.25 && this.time >= (gk.smotherReadyAt ?? 0)) {
+          gk.smotherReadyAt = this.time + 1.15;
+          let smotherChance = clamp(0.36 + (gk.attrs.defending - carrier.attrs.dribbling) * 0.006, 0.18, 0.72);
+          if (gk.teamIndex === 1) smotherChance *= Math.sqrt(this.diff.aiAccuracy);
+          else smotherChance /= Math.sqrt(this.diff.aiAccuracy);
+          if (this.rng() < smotherChance) {
+            gk.smotherReadyAt = this.time + 1.5;
+            carrier.stunTimer = Math.max(carrier.stunTimer, 0.32);
+            this.stealBall(gk, carrier, 'smother');
+            gk.holdTimer = 1.0;
+            return;
+          }
+        }
+      }
+    }
+
+    // Loose ball in the box: come and claim it when no opponent is clearly
+    // closer and no team-mate is much better placed.
+    if (!carrier && !b.inPass && !b.isShot && ballProg < FIELD.boxDepth - 0.5 && Math.abs(b.x) < FIELD.boxHalfW) {
+      let nearestOpp = Infinity;
+      let nearestMate = Infinity;
       for (const p of this.players) {
         if (p === gk || p.isGK) continue;
         const d = Math.hypot(p.x - b.x, p.z - b.z);
-        if (d < nd) { nd = d; nearest = p; }
+        if (p.teamIndex === gk.teamIndex) nearestMate = Math.min(nearestMate, d);
+        else nearestOpp = Math.min(nearestOpp, d);
       }
       const gd = Math.hypot(gk.x - b.x, gk.z - b.z);
-      if (!nearest || gd < nd + 1.2) {
-        this.steer(gk, b.x, b.z, 1.25, true, 0.05, dt);
+      if (gd <= nearestOpp + 0.45 && gd <= nearestMate + 1.8) {
+        this.steer(gk, b.x, b.z, 1.3, true, 0.05, dt);
         return;
       }
     }

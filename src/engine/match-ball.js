@@ -1,18 +1,22 @@
 // Ball physics, goals, saves, posts, out-of-bounds restarts and pickups for the
 // live match engine. Methods are mixed into MatchEngine.prototype by match.js.
 
-import { FIELD, clamp } from './match-helpers.js';
+import { FIELD, clamp, keeperSkill } from './match-helpers.js';
 
 const GRAVITY = 20;
 
-/** Predict where the ball crosses a goal plane (z = planeZ) in flight. */
-function predictAtPlane(b, planeZ) {
+/**
+ * Predict where the ball crosses a goal plane (z = planeZ) in flight.
+ * `curveScale` lets the keeper read only part of a curve shot's bend.
+ */
+function predictAtPlane(b, planeZ, curveScale = 1) {
   if (Math.abs(b.vz) < 0.5) return null;
   const t = (planeZ - b.z) / b.vz;
-  if (t < -0.02 || t > 1.2) return null;
+  if (t < -0.02 || t > 1.5) return null;
+  const curve = (b.curve ?? 0) * curveScale;
   return {
     t,
-    x: b.x + b.vx * t,
+    x: b.x + b.vx * t + 0.5 * curve * t * t,
     y: b.y + b.vy * t - 0.5 * GRAVITY * t * t,
   };
 }
@@ -31,7 +35,7 @@ export default {
       b.x = clamp(o.x + o.dirX * lead, -FIELD.halfW - 0.25, FIELD.halfW + 0.25);
       b.z = clamp(o.z + o.dirZ * lead, -FIELD.halfL - 0.25, FIELD.halfL + 0.25);
       b.y = FIELD.ballR;
-      b.vx = 0; b.vy = 0; b.vz = 0;
+      b.vx = 0; b.vy = 0; b.vz = 0; b.curve = 0;
       return;
     }
 
@@ -40,6 +44,13 @@ export default {
     const prevZ = b.z;
 
     b.vy -= GRAVITY * dt;
+    if (b.curve) {
+      // Lateral bend on a curve shot. It fades slowly in the air and dies on
+      // the turf so a parried or rolling ball stops curling.
+      b.vx += b.curve * dt;
+      b.curve *= Math.exp(-0.35 * dt);
+      if (Math.abs(b.curve) < 0.1) b.curve = 0;
+    }
     b.x += b.vx * dt;
     b.y += b.vy * dt;
     b.z += b.vz * dt;
@@ -52,6 +63,7 @@ export default {
       if (b.vy < -1.4) b.vy = -b.vy * 0.5; else b.vy = 0;
       const roll = Math.exp(-1.15 * dt);
       b.vx *= roll; b.vz *= roll;
+      if (b.curve) b.curve *= Math.exp(-3 * dt);
       if (Math.abs(b.vx) < 0.05) b.vx = 0;
       if (Math.abs(b.vz) < 0.05) b.vz = 0;
     }
@@ -117,31 +129,45 @@ export default {
     const ownGoalZ = -defTeam.attackDir * FIELD.halfL;
     if ((ownGoalZ - b.z) * b.vz <= 0) return;
 
-    const pred = predictAtPlane(b, ownGoalZ);
+    const pred = predictAtPlane(b, ownGoalZ, 1);
     if (!pred) return;
-    const onTarget = Math.abs(pred.x) <= FIELD.goalHalfW + 0.35 && pred.y <= FIELD.goalH + 0.3 && pred.y >= -0.3;
+    const onTarget = Math.abs(pred.x) <= FIELD.goalHalfW + 0.35 && pred.y <= FIELD.goalH + 0.3 && pred.y >= -1.5;
     if (!onTarget) return;
 
+    const def = gk.attrs.defending ?? 70;
     const speed = Math.hypot(b.vx, b.vz, b.vy);
     const hd = Math.hypot(b.x - gk.x, b.z - gk.z);
-    const reach = 1.28 + (gk.attrs.defending - 60) * 0.012 + (speed > 26 ? 0.28 : 0);
+    const reach = 1.1 + (def - 60) * 0.010 + (speed > 27 ? 0.18 : 0);
     if (hd > reach) return;
+    // A keeper can only get a hand to a ball within his vertical reach. A chip
+    // that sails over his head is out of reach until it drops back down.
+    const vertReach = 2.0 + (def - 60) * 0.005 + (speed > 24 ? 0.12 : 0);
+    if (b.y > vertReach) return;
 
     // One attempt per shot.
     b.lastSavedSeq = b.shotSeq;
     const shooter = b.shotBy ? this.playersById[b.shotBy] : null;
     if (shooter) this.markShotOnTarget(shooter);
 
-    let chance = 0.72 + (gk.attrs.defending - 68) * 0.008;
-    chance -= clamp((speed - 22) * 0.01, 0, 0.16);
-    chance -= (Math.abs(pred.x) / FIELD.goalHalfW) * 0.12;
-    chance += (1 - clamp(pred.t, 0, 0.8)) * 0.05;
+    // Better keepers read more of a curve. A keeper who misreads the bend
+    // dives the wrong way and finds it harder to keep the shot out.
+    const read = clamp(0.22 + keeperSkill(gk) * 0.352, 0.2, 0.8);
+    const readPred = predictAtPlane(b, ownGoalZ, read);
+    const readX = readPred ? readPred.x : pred.x;
+    const wrongFooted = Math.min(Math.abs(readX - pred.x), 1.2);
+
+    let chance = 0.78 + (def - 68) * 0.007;
+    chance -= clamp((speed - 19) * 0.011, 0, 0.26);
+    chance -= (Math.abs(pred.x) / FIELD.goalHalfW) * 0.13;
+    chance -= wrongFooted * 0.12;
+    chance -= clamp(hd / Math.max(reach, 0.1), 0, 1) * 0.04;
+    chance += (1 - clamp(pred.t, 0, 0.8)) * 0.04;
     if (gk.teamIndex === 1) chance *= Math.sqrt(this.diff.aiAccuracy);
     else chance /= Math.sqrt(this.diff.aiAccuracy);
-    chance = clamp(chance, 0.3, 0.94);
+    chance = clamp(chance, 0.22, 0.88);
 
     gk.diveTimer = 0.38;
-    gk.diveDirX = Math.sign(pred.x - gk.x) || 1;
+    gk.diveDirX = Math.sign(readX - gk.x) || 1;
 
     if (this.rng() >= chance) return;
 
@@ -149,7 +175,7 @@ export default {
     defTeam.stats.saves++;
     this.recalcRating(gk);
 
-    const canCatch = this.rng() < clamp((0.68 - (speed - 20) * 0.015) * (this.preset?.keeperCatch ?? 1), 0.32, 0.88);
+    const canCatch = this.rng() < clamp((0.56 - (speed - 19) * 0.014) * (this.preset?.keeperCatch ?? 1), 0.2, 0.78);
     if (canCatch) {
       this.giveBall(gk, 'save');
       gk.holdTimer = 0.9;
@@ -163,6 +189,7 @@ export default {
       b.shotBy = null;
       b.shotTeam = null;
       b.assistCandidate = null;
+      b.curve = 0;
       const pushBehind = Math.abs(pred.x) > 2.0 && this.rng() < 0.4;
       if (pushBehind) {
         // Turned behind for a corner.
@@ -253,6 +280,8 @@ export default {
       score: [this.teams[0].score, this.teams[1].score],
     };
 
+    // The ball keeps its velocity and drops into the net during the
+    // celebration (updateGoalNetBall).
     b.owner = null;
     b.inPass = false;
     b.isShot = false;
@@ -260,14 +289,66 @@ export default {
     b.passTargetId = null;
     b.passFromId = null;
     b.passKind = null;
-    b.vx = 0; b.vy = 0; b.vz = 0;
+    b.pickupLockId = null;
 
     this.phase = 'goal';
-    this.goalTimer = 2.4;
+    this.goalTimer = 4.4;
     this.kickoffTeam = 1 - teamIndex;
     this.lastCompletedPass = null;
     this.lastGoal = goal;
-    for (const p of this.players) p.celebrate = p.teamIndex === teamIndex;
+    this.setPiece = null;
+    this.userCharge = 0;
+    this.userShootArmed = false;
+
+    // Celebrations: the scorer runs to the nearest corner flag and slides;
+    // the three nearest team-mates chase him to mob him; the conceding side
+    // slumps where it stands.
+    const dir = t.attackDir;
+    const corner = {
+      x: (scorer && scorer.x >= 0 ? 1 : -1) * (FIELD.halfW - 2.2),
+      z: dir * (FIELD.halfL - 2.0),
+    };
+    const mob = scorer
+      ? t.outfield
+        .filter((q) => q !== scorer)
+        .sort((a, c) => Math.hypot(a.x - scorer.x, a.z - scorer.z) - Math.hypot(c.x - scorer.x, c.z - scorer.z))
+        .slice(0, 3)
+      : [];
+    this.celebration = {
+      team: teamIndex,
+      scorerId: scorer?.id ?? null,
+      t: 0,
+      corner,
+      mobIds: mob.map((q) => q.id),
+      slideAt: null,
+      slideVx: 0,
+      slideVz: 0,
+    };
+    for (const p of this.players) {
+      p.vx = 0; p.vz = 0; p.sprinting = false;
+      p.lungeTimer = 0; p.slideTimer = 0; p.stunTimer = 0; p.kickTimer = 0; p.diveTimer = 0;
+      p.controlUntil = 0;
+      if (p.teamIndex === teamIndex) {
+        p.celebrate = true;
+        p.dejected = false;
+        p.celebrateMode = 'jump';
+      } else {
+        p.celebrate = false;
+        p.dejected = true;
+        p.celebrateMode = 'sulk';
+      }
+    }
+    if (scorer) {
+      const dx = corner.x - scorer.x;
+      const dz = corner.z - scorer.z;
+      const d = Math.hypot(dx, dz) || 1;
+      scorer.celebrateMode = 'run';
+      scorer.celebrateTX = corner.x;
+      scorer.celebrateTZ = corner.z;
+      scorer.dirX = dx / d;
+      scorer.dirZ = dz / d;
+    }
+    for (const m of mob) m.celebrateMode = 'mob';
 
     this.emit(goal);
   },
@@ -317,7 +398,7 @@ export default {
     b.shotBy = null;
     b.shotTeam = null;
     b.assistCandidate = null;
-    b.vx = 0; b.vy = 0; b.vz = 0;
+    b.vx = 0; b.vy = 0; b.vz = 0; b.curve = 0;
     b.x = x; b.z = z; b.y = FIELD.ballR;
     b.pickupLockId = null;
     b.lastTouchTeam = null;
@@ -453,7 +534,7 @@ export default {
     const canUse = (p) => {
       if (p.stunTimer > 0 || p.kickTimer > 0 || p.lungeTimer > 0) return false;
       if (b.pickupLockId === p.id && this.time < b.pickupLockUntil) return false;
-      const maxH = p.isGK ? 2.5 : 2.2;
+      const maxH = p.isGK ? 1.85 : 2.2;
       return b.y - FIELD.ballR <= maxH;
     };
 
@@ -481,6 +562,10 @@ export default {
         const ownGoalZ = -p.attackDir * FIELD.halfL;
         const inBox = Math.abs(p.x) < FIELD.boxHalfW && Math.abs(b.z - ownGoalZ) < FIELD.boxDepth;
         if (!inBox) continue;
+        // Live shots belong to the save logic, so a keeper does not silently
+        // vacuum up a shot (or a chip dropping over him). Once the ball hits
+        // the post, he can claim the rebound.
+        if (b.isShot && this.postSeq !== b.shotSeq) continue;
         radius = 1.0;
       } else if (wasPass && p.teamIndex !== passTeam) {
         // Interceptions need a close read of the lane: a tight radius, no "magnet".

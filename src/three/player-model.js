@@ -154,12 +154,11 @@ export function createPlayerModel({ kit, number = 10, isGK = false, seed = 0 }) 
     anim.phase += dt * (4.5 + speed * 2.1);
     const swing = Math.sin(anim.phase) * 0.92 * anim.run;
 
-    legL.rotation.x = swing;
-    legR.rotation.x = -swing;
-    armL.rotation.x = -swing * 0.75;
-    armR.rotation.x = swing * 0.75;
-    armL.rotation.z = -0.14;
-    armR.rotation.z = 0.14;
+    legL.rotation.set(swing, 0, 0);
+    legR.rotation.set(-swing, 0, 0);
+    armL.rotation.set(-swing * 0.75, 0, -0.14);
+    armR.rotation.set(swing * 0.75, 0, 0.14);
+    head.rotation.set(0, 0, 0);
 
     rig.rotation.set(0.08 * anim.run, 0, 0);
     rig.position.y = Math.abs(Math.sin(anim.phase)) * 0.05 * anim.run;
@@ -192,16 +191,47 @@ export function createPlayerModel({ kit, number = 10, isGK = false, seed = 0 }) 
       armR.rotation.x = -1.6 * d;
     }
 
-    if (p.celebrate) {
+    if (p.celebrate && p.celebrateMode === 'slide') {
+      // Knee slide: low, leaning back, arms wide.
+      anim.hop = 0;
+      rig.rotation.set(-0.62 + Math.sin(anim.phase * 0.5) * 0.04, 0, 0);
+      rig.position.y = -0.36;
+      legL.rotation.set(-1.02, 0, -0.12);
+      legR.rotation.set(-1.3, 0, 0.16);
+      armL.rotation.set(-0.5, 0, -1.22);
+      armR.rotation.set(-0.5, 0, 1.22);
+      head.rotation.x = -0.15;
+    } else if (p.celebrate && p.celebrateMode === 'arms') {
+      // Scorer after the slide: arms spread wide, bouncing on the spot.
+      anim.hop += dt * 8.4;
+      armL.rotation.set(-0.35, 0, -1.28);
+      armR.rotation.set(-0.35, 0, 1.28);
+      legL.rotation.x = -0.1;
+      legR.rotation.x = 0.1;
+      rig.position.y = Math.abs(Math.sin(anim.hop)) * 0.38;
+      rig.rotation.set(-0.05, 0, 0);
+      head.rotation.x = -0.18;
+    } else if (p.celebrate) {
+      // Team-mates jump with both arms up.
       anim.hop += dt * 9;
-      armL.rotation.x = -2.7;
-      armR.rotation.x = -2.7;
-      armL.rotation.z = -0.45;
-      armR.rotation.z = 0.45;
+      armL.rotation.set(-2.7, 0, -0.42);
+      armR.rotation.set(-2.7, 0, 0.42);
       rig.position.y = Math.abs(Math.sin(anim.hop)) * 0.42;
-      rig.rotation.x = -0.06;
+      rig.rotation.set(-0.06, 0, 0);
+      head.rotation.x = -0.16;
     } else {
       anim.hop = 0;
+    }
+
+    if (p.dejected && !p.celebrate) {
+      // Conceding players: heads down, shoulders slumped, arms hanging.
+      rig.rotation.set(0.2, 0, 0);
+      rig.position.y = 0;
+      legL.rotation.x = 0.1;
+      legR.rotation.x = -0.08;
+      armL.rotation.set(0.08, 0, -0.05);
+      armR.rotation.set(0.08, 0, 0.05);
+      head.rotation.x = 0.36;
     }
 
     group.position.set(p.x, 0, p.z);

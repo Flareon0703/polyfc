@@ -47,28 +47,34 @@ Any static file server works too (for example `npx serve .` or `python -m http.s
 ## FC-style gameplay
 
 - **Two presets** — *Authentic* uses position-first AI, fewer automatic tackles, realistic keeper rebounds and more manual defending. *Competitive* is faster and more direct: quicker passing, sharper keeper rebounds and direct control. Manager and Player Career always use Authentic; Freeplay lets you pick.
-- **Timed finishing** — hold `F` (or SHOOT) to charge, then release inside the green zone on the charge bar for a much more accurate shot. Release late or early and the shot is less accurate.
+- **Shot types** — four shot buttons: SHOOT (`F`) is the balanced normal shot; CURVE (`G`) bends the ball around the keeper; POWER (`H`) is faster but less accurate; CHIP (`T`) lofts the ball over a keeper who has rushed off his line.
+- **Timed finishing** — hold any shot button (`F`, `G`, `H` or `T`, or SHOOT / CURVE / POWER / CHIP on touch) to charge, then release inside the green zone on the charge bar for a much more accurate shot. Release late or early and the shot is less accurate.
+- **Goalkeepers** — keepers are beatable: they save fewer shots, parry more rebounds and can only reach a ball within their height. When an opponent runs at goal in shooting range, the keeper rushes off his line to close the angle and can smother the ball at the attacker's feet. Better keepers come out earlier and read more of a curve.
 - **Through balls** — `V` or `Shift` + `Space` (THRU on touch) plays the ball into space ahead of a runner instead of to feet.
 - **Attacking movement** — wingers curve their runs inside, central midfielders underlap, and the AI presses and intercepts according to the preset.
-- **Match presentation** — goal banners show the scorer, minute, assist and score; corners, through balls and timed finishes get their own commentary.
+- **Camera settings (FC 26 style)** — pick a camera in **Camera settings** (from the camera button in the top bar, the Freeplay setup screen, or the pause menu in any match). There are eight cameras: **Tele Broadcast** (default), **Broadcast**, **Tactical**, **Co-op**, **Classic**, **Dynamic**, **Pro** (stays close to the player you control) and **End to End** (high behind your goal, following play from end to end). Every camera pans with the ball and zooms in near either penalty box. Switch **Custom Camera Settings** to *Custom* to unlock FC-style sliders: **Height** and **Zoom** (0–20), **Far Side Focus** (0–10, side-on cameras), **Pro Camera Zoom / Speed / Swing** (0–20, Pro camera only), and **Power Shot Zoom** (zoom in a little while you charge a POWER shot). Default mode ignores the sliders and uses the camera's standard values. The pause menu opens the panel beside the live pitch so changes preview at once; *Reset to default* restores the standard values. Settings are saved with the rest of your progress.
+- **Goal celebrations** — on a goal the picture cuts to a low camera on the scorer: he runs for the corner flag, slides on his knees and is mobbed by team-mates while the conceding side slumps, confetti falls from the stands and a broadcast goal card shows the scorer, minute, assist and score. A timed finish pops a PERFECT badge, and shots off the woodwork get their own banner and crowd reaction.
 
 ## Controls (live match)
 
 | Input | Action |
 | --- | --- |
-| `WASD` / arrow keys | Move (left/right matches the screen) |
+| `WASD` / arrow keys | Move, relative to the chosen camera: side-on cameras keep `D` / right toward the opponent goal and `W` / up across the pitch; with End to End, `W` / up attacks and left and right move across the pitch |
 | `Shift` | Sprint |
 | `Space` | Pass (with ball) · lunge tackle / call for pass (without ball) |
 | `V` or `Shift` + `Space` | Through ball into space |
-| `F` hold, release | Charged shot — release in the green zone for a timed finish |
+| `F` hold, release | Normal shot — release in the green zone for a timed finish |
+| `G` hold, release | Curve shot — bends around the keeper |
+| `H` hold, release | Power shot — faster but less accurate |
+| `T` hold, release | Chip shot — lofts over a rushing keeper |
 | `F` tap | Slide tackle (without ball) |
 | `Q` | Switch player (Manager / Freeplay) |
 | `Esc` / `P` | Pause |
 | `M` | Sound on/off |
 
-On touch devices an on-screen stick appears bottom-left, with PASS / THRU / SHOOT / SLIDE / SWITCH buttons bottom-right. Push the stick to the edge to sprint. Hold SHOOT and release in the green zone to time a finish. In Player Career the SWITCH button is hidden because you only control your pro.
+On touch devices an on-screen stick appears bottom-left, with PASS / THRU / SHOOT / CURVE / POWER / CHIP / SLIDE / SWITCH buttons bottom-right. Push the stick to the edge to sprint. Hold any shot button and release in the green zone to time a finish. In Player Career the SWITCH button is hidden because you only control your pro.
 
-The camera sits behind your own goal: your team always attacks up the screen (+z). The lens widens and pulls in a little on tall phone screens, and in landscape phones and tablets the HUD moves the player strip to the top-left so the pitch stays clear (hidden on very narrow landscape phones to keep the scoreboard clear).
+The side-on cameras (Tele Broadcast, Broadcast, Tactical, Co-op, Classic, Dynamic and Pro) sit on the main stand (world -x) looking across the pitch. Screen-right is +z, so your team attacks to the right: `D` / right runs toward the opponent goal and `W` / up goes across the pitch (the touch stick uses the same directions). The camera pans with the ball, zooms in as play reaches either box and widens on tall phone screens, where it tracks the ball more tightly. **Pro** stays low and close on the player you control and swings ahead of the play. **End to End** sits high behind your goal, moves along the pitch with the ball and turns the controls with the camera: up attacks, left and right move across the pitch (keyboard and touch stick alike), and the pause tip reminds you. In landscape phones and tablets the HUD moves the player strip to the top-left so the pitch stays clear (hidden on very narrow landscape phones to keep the scoreboard clear). On a goal the camera cuts to a close-up of the scorer until the kickoff; the match HUD shows a TV live tag, the goal card and a timed-finish badge, and on touch screens the buttons fade away during the celebration and come back for the kickoff.
 
 ## Saving
 
@@ -89,7 +95,7 @@ polyfc/
     main.js             app state, router, match loop, input
     state.js            save/load
     audio.js            synthesized WebAudio sound effects
-    data/               clubs, nations, teams, rivalries, playstyles, origins, squads, gameplay presets
+    data/               clubs, nations, teams, rivalries, playstyles, origins, squads, gameplay presets, cameras
     engine/             headless simulation, World Cup engine, national team engine, live 7-a-side match engine (match*.js)
     ui/                 home, manager, career, national, worldcup, match HUD, shared parts
     three/              stadium, player models, match view
@@ -101,7 +107,7 @@ polyfc/
 ```bash
 node tools/smoke.mjs match|manager|career|all   # headless engine + mode checks
 node tools/check-sack.mjs                      # mid-season sacking review check
-node tools/check-fc-features.mjs               # presets, timed finishing and through balls
+node tools/check-fc-features.mjs               # presets, timed finishing, through balls, shot types, keeper rushing, goal celebrations and camera settings
 node tools/check-world-cup.mjs                 # World Cup draw, bracket, penalties, AP and saves
 node tools/check-career-national.mjs           # Ballon d'Or, call-ups, continental cups, fame migration
 SEEDS=2 MINUTES=4 node tools/style-matrix.mjs  # playstyle balance matrix

@@ -3,7 +3,8 @@
 
 import { CLUBS } from '../data/clubs.js';
 import { FIELD } from '../engine/match-helpers.js';
-import { TIMED_ZONE } from '../data/gameplay.js';
+import { TIMED_ZONE, SHOT_TYPES, SHOT_TYPE_ORDER } from '../data/gameplay.js';
+import { CAMERA_TYPE_ORDER, CAMERA_TYPES, CAMERA_SLIDERS, cameraType, normalizeCameraSettings } from '../data/cameras.js';
 import { crest, icon, esc, statCompare, rivalryBadge } from './parts.js';
 
 const $ = (id) => document.getElementById(id);
@@ -19,10 +20,22 @@ function isCoarsePointer() {
 
 function keysHint(m) {
   const pro = m?.mode === 'career' || m?.mode === 'national' || m?.userControl === 'pro';
+  const shots = SHOT_TYPE_ORDER
+    .map((id) => `<span><kbd>${SHOT_TYPES[id].key}</kbd> ${id === 'normal' ? 'shoot' : id}</span>`)
+    .join('');
   return `
         <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Shift</kbd> sprint · <kbd>Esc</kbd> pause</div>
-        <div><kbd>Space</kbd> pass / tackle${pro ? ' / call' : ' · <kbd>Q</kbd> switch'}</div>
-        <div><kbd>V</kbd> through · <kbd>F</kbd> hold shoot (green = timed) · tap slide</div>`;
+        <div><kbd>Space</kbd> pass / tackle${pro ? ' / call' : ' · <kbd>Q</kbd> switch'} · <kbd>V</kbd> through</div>
+        <div>Hold shoot, release in green = timed finish</div>
+        <div class="keys-shots">${shots}<span>tap <kbd>F</kbd> slide</span></div>`;
+}
+
+function touchShotButtons() {
+  return SHOT_TYPE_ORDER.map((id) => {
+    const t = SHOT_TYPES[id];
+    const cls = id === 'normal' ? 'tbtn-shoot' : `tbtn-${id}`;
+    return `<button class="tbtn ${cls}" data-touch="shoot" data-shot="${id}" aria-label="${esc(t.hint)}">${t.short}</button>`;
+  }).join('\n        ');
 }
 
 export function mountHud(app) {
@@ -30,6 +43,7 @@ export function mountHud(app) {
   if (!root) return;
   root.innerHTML = `
     <div class="hud-top">
+      <div class="hud-live" aria-hidden="true"><span class="hl-tag"><i></i>LIVE</span><span class="hl-name">POLY SPORT</span></div>
       <div class="hud-score">
         <span class="hs-team home"><span class="hs-crest" id="hud-crest-h"></span><b id="hud-name-h">HOME</b></span>
         <span class="hs-nums"><span id="hud-score">0</span><i>–</i><span id="hud-score-a">0</span></span>
@@ -45,6 +59,7 @@ export function mountHud(app) {
 
     <div class="hud-commentary" id="hud-commentary" aria-live="polite"></div>
     <div class="hud-banner" id="hud-banner"></div>
+    <div class="hud-toast" id="hud-toast" aria-live="polite"></div>
 
     <div class="hud-bottom">
       <div class="hud-player" id="hud-player">
@@ -73,8 +88,8 @@ export function mountHud(app) {
         <button class="tbtn tbtn-switch" data-touch="switch" aria-label="Switch player">SWITCH</button>
         <button class="tbtn tbtn-through" data-touch="through" aria-label="Through ball">THRU</button>
         <button class="tbtn tbtn-slide" data-touch="slide" aria-label="Slide tackle">SLIDE</button>
+        ${touchShotButtons()}
         <button class="tbtn tbtn-pass" data-touch="pass" aria-label="Pass, tackle or call for the ball">PASS</button>
-        <button class="tbtn tbtn-shoot" data-touch="shoot" aria-label="Hold to shoot, release in the green zone">SHOOT</button>
       </div>
     </div>
   `;
@@ -95,11 +110,13 @@ export function mountHud(app) {
   // -------------------------------------------------------------------------
   const coarse = isCoarsePointer();
   root.classList.toggle('touch-on', coarse);
-  app.touch = { active: false, id: null, mx: 0, mz: 0 };
+  // Touch input is kept in screen space (sx = right, sy = up). The view maps
+  // it to world axes so the stick matches whichever camera is selected.
+  app.touch = { active: false, id: null, sx: 0, sy: 0 };
   const inp = app.input;
 
   const resetStick = () => {
-    app.touch.active = false; app.touch.id = null; app.touch.mx = 0; app.touch.mz = 0;
+    app.touch.active = false; app.touch.id = null; app.touch.sx = 0; app.touch.sy = 0;
     if (refs.knob) refs.knob.style.transform = 'translate(0px, 0px)';
   };
 
@@ -117,10 +134,10 @@ export function mountHud(app) {
     const nx = dx / max;
     const ny = dy / max;
     const dead = 0.16;
-    // The camera faces +z, so screen-right is world -x. Map the stick's right
-    // (and left) to the engine's world axes so it matches what you see.
-    app.touch.mx = Math.abs(nx) < dead ? 0 : -nx;
-    app.touch.mz = Math.abs(ny) < dead ? 0 : -ny; // screen up = forward (+z)
+    // Screen space: stick right is +sx, stick up is +sy. buildInput maps
+    // these through the active camera (side-on or End to End).
+    app.touch.sx = Math.abs(nx) < dead ? 0 : nx;
+    app.touch.sy = Math.abs(ny) < dead ? 0 : -ny;
   };
 
   if (refs.stick) {
@@ -152,13 +169,21 @@ export function mountHud(app) {
       else if (kind === 'through') inp.throughEdge = true;
       else if (kind === 'switch') inp.switchEdge = true;
       else if (kind === 'slide') inp.shootDownEdge = true;
-      else if (kind === 'shoot') { inp.shootHeld = true; inp.shootDownEdge = true; }
+      else if (kind === 'shoot') {
+        inp.shotType = btn.dataset.shot || 'normal';
+        inp.shotKey = `touch-${inp.shotType}`;
+        inp.shootHeld = true;
+        inp.shootDownEdge = true;
+      }
     });
     const up = (e) => {
       e.preventDefault();
       setBtnOn(btn, false);
       if (!inp) return;
-      if (kind === 'shoot' && inp.shootHeld) { inp.shootHeld = false; inp.shootUpEdge = true; }
+      if (kind === 'shoot' && inp.shootHeld && inp.shotKey === `touch-${btn.dataset.shot || 'normal'}`) {
+        inp.shootHeld = false;
+        inp.shootUpEdge = true;
+      }
     };
     btn.addEventListener('pointerup', up);
     btn.addEventListener('pointercancel', up);
@@ -188,11 +213,14 @@ export function syncStatic(app) {
   refs.banner.className = 'hud-banner';
   refs.banner.innerHTML = '';
   // Player Career controls only the pro, so SWITCH has nothing to do.
-  $('hud-root')?.classList.toggle('is-career', m.userControl === 'pro');
+  const hud = $('hud-root');
+  hud?.classList.toggle('is-career', m.userControl === 'pro');
+  hud?.classList.remove('hud-celebrate');
   if (refs.keys) refs.keys.innerHTML = keysHint(m);
   if (refs.knob) refs.knob.style.transform = 'translate(0px, 0px)';
-  refs.touch?.querySelectorAll('.tbtn.down').forEach((btn) => btn.classList.remove('down'));
+  releaseTouchButtons();
   refs.charge?.classList.remove('show', 'perfect');
+  hideHudToast(app);
 }
 
 function setText(el, txt) {
@@ -210,6 +238,7 @@ export function updateHud(app, dt) {
   const minute = Math.max(1, eng.getMinute());
   setText(refs.clock, `${minute}'`);
   setText(refs.half, eng.phase === 'fulltime' ? 'Full-time' : eng.half === 1 ? '1st half' : '2nd half');
+  $('hud-root')?.classList.toggle('hud-celebrate', eng.phase === 'goal');
 
   const p = eng.activePlayer();
   if (p) {
@@ -242,10 +271,13 @@ export function updateHud(app, dt) {
   const charge = eng.userCharge || 0;
   if (refs.charge) {
     const perfect = charge >= TIMED_ZONE.min && charge <= TIMED_ZONE.max;
+    const type = SHOT_TYPES[eng.userShotType] ?? SHOT_TYPES.normal;
     refs.charge.classList.toggle('show', charge > 0.02 && eng.phase === 'play');
     refs.charge.classList.toggle('perfect', perfect && eng.phase === 'play');
     if (refs.chargeFill) refs.chargeFill.style.width = `${Math.min(100, charge * 100).toFixed(0)}%`;
-    setText(refs.chargeLabel, perfect ? 'Timed finish — release!' : 'Shot power');
+    setText(refs.chargeLabel, perfect
+      ? (type.id === 'normal' ? 'Timed finish — release!' : `${type.title} — release!`)
+      : type.label);
   }
 
   drawMinimap(app, eng);
@@ -379,17 +411,68 @@ export function addCommentary(app, text, tone = 'info') {
   while (refs.commentary.children.length > 3) refs.commentary.removeChild(refs.commentary.firstChild);
 }
 
-export function showBanner(app, text, tone = 'goal', ms = 1700, sub = '') {
+function setBanner(app, html, className, ms) {
   const refs = app.hudRefs;
   if (!refs?.banner) return;
-  refs.banner.innerHTML = `<span class="hb-main">${esc(text)}</span>${sub ? `<small class="hb-sub">${esc(sub)}</small>` : ''}`;
-  refs.banner.className = `hud-banner show tone-${tone}`;
+  refs.banner.innerHTML = html;
+  refs.banner.className = `hud-banner ${className}`;
   // Restart the CSS animation.
   void refs.banner.offsetWidth;
   clearTimeout(app._bannerTimer);
   app._bannerTimer = setTimeout(() => {
     if (refs.banner) refs.banner.classList.remove('show');
   }, ms);
+}
+
+export function showBanner(app, text, tone = 'goal', ms = 1700, sub = '') {
+  // A full banner replaces any quick badge, so the two never overlap.
+  hideHudToast(app);
+  const html = `<span class="hb-main">${esc(text)}</span>${sub ? `<small class="hb-sub">${esc(sub)}</small>` : ''}`;
+  setBanner(app, html, `show tone-${tone}`, ms);
+}
+
+/** TV-style goal card: big GOAL / CONCEDED word, scorer, assist, minute and score. */
+export function showGoalCard(app, info, ms = 3600) {
+  const { isUser, minute, scorerName, assistName, ownGoal, teamCode, scoreText, userS, oppS } = info;
+  const tone = isUser ? 'goal' : 'concede';
+  const sub = assistName ? `Assist · ${esc(assistName)}` : ownGoal ? 'Own goal' : `${esc(teamCode)} goal`;
+  const kicker = `${esc(String(minute))}' · ${esc(teamCode)}`;
+  const html = `<div class="gc-wrap">
+      <div class="gc-word">${isUser ? 'GOAL!' : 'CONCEDED'}</div>
+      <div class="gc-info">
+        <span class="gc-kicker">${kicker}</span>
+        <b class="gc-name">${esc(scorerName)}</b>
+        <small class="gc-sub">${sub}</small>
+      </div>
+      <div class="gc-score"><b>${esc(scoreText)}</b><small>${esc(userS)} vs ${esc(oppS)}</small></div>
+    </div>`;
+  // A goal card replaces any quick badge (for example a timed-finish toast)
+  // so the two never overlap on small screens.
+  hideHudToast(app);
+  setBanner(app, html, `goal-card show tone-${tone}`, ms);
+}
+
+/** Clear any pressed touch button (goal, pause, new match). */
+export function releaseTouchButtons() {
+  document.querySelectorAll('.tbtn.down').forEach((btn) => btn.classList.remove('down'));
+}
+
+/** Remove the quick feedback badge (banner, goal card or new match). */
+export function hideHudToast(app) {
+  const el = $('hud-toast');
+  if (el) el.className = 'hud-toast';
+  clearTimeout(app._toastTimer);
+}
+
+/** Short pop-up for a timed finish or other quick feedback. */
+export function showHudToast(app, text, tone = 'lime', ms = 1100) {
+  const el = $('hud-toast');
+  if (!el) return;
+  el.textContent = text;
+  el.className = `hud-toast show tone-${tone}`;
+  void el.offsetWidth;
+  clearTimeout(app._toastTimer);
+  app._toastTimer = setTimeout(() => { el.classList.remove('show'); }, ms);
 }
 
 export function refreshHudSound(app) {
@@ -411,19 +494,34 @@ export function pauseModalBody(app) {
   const eng = m.engine;
   const snd = app.save.settings.sound;
   const touch = app.hudRefs?.touch?.parentElement?.classList.contains('touch-on');
+  const cam = normalizeCameraSettings(app.save.settings.camera);
+  const camType = cameraType(cam.type);
+  const attackLine = camType.mode === 'end'
+    ? 'Your team attacks up the screen: the controls follow the camera, so up attacks and left and right move across the pitch.'
+    : 'The camera is on the main stand: your team attacks to the right.';
   const tip = m.userControl === 'pro'
     ? (touch
       ? 'You control only your pro. Use PASS to move the ball, or press PASS off the ball to call for it. Your rating climbs with goals, assists, tackles and completed passes.'
       : 'You control only your pro. Pass to move the ball, or press Space off the ball to call for it. Your rating climbs with goals, assists, tackles and completed passes.')
     : (touch
-      ? 'You control the player in lime. Push the stick to the edge to sprint. When you do not have the ball, PASS lunges and SLIDE slides into a tackle. Hold SHOOT, then release inside the green window for a timed finish.'
-      : 'You control the player in lime. When you do not have the ball, Space lunges and F slides into a tackle. Hold F, then release inside the green window for a timed finish.');
+      ? `You control the player in lime. Push the stick to the edge to sprint. When you do not have the ball, PASS lunges and SLIDE slides into a tackle. Hold a shot button (SHOOT, CURVE, POWER or CHIP), then release inside the green window for a timed finish. Keepers rush out when you get near the box, so chip them or shoot early. ${attackLine}`
+      : `You control the player in lime. When you do not have the ball, Space lunges and F slides into a tackle. Hold a shot key (F normal, G curve, H power, T chip), then release inside the green window for a timed finish. Keepers rush out when you get near the box, so chip them or shoot early. ${attackLine}`);
+  const touchShots = SHOT_TYPE_ORDER.map((id) => {
+    const type = SHOT_TYPES[id];
+    const timed = id === 'normal' ? ' · hold, release in green = timed finish' : ' · hold to charge';
+    return `<div><kbd>${type.short}</kbd> <span>${esc(type.desc)}${timed}</span></div>`;
+  }).join('\n        ');
+  const keyShots = SHOT_TYPE_ORDER.map((id) => {
+    const type = SHOT_TYPES[id];
+    const timed = id === 'normal' ? ' · hold, release in green = timed finish' : ' · hold, release in green';
+    return `<div><kbd>${type.key}</kbd> <span>${esc(type.title)}${timed}</span></div>`;
+  }).join('\n        ');
   const controls = touch
     ? `<div class="pc-grid pc-grid-touch">
         <div><kbd>Stick</kbd> <span>Move · push to the edge to sprint</span></div>
         <div><kbd>PASS</kbd> <span>Pass · tackle · call for the ball</span></div>
         <div><kbd>THRU</kbd> <span>Through ball into space</span></div>
-        <div><kbd>SHOOT</kbd> <span>Hold, release in green = timed finish</span></div>
+        ${touchShots}
         <div><kbd>SLIDE</kbd> <span>Slide tackle</span></div>
         ${m.userControl === 'pro' ? '' : '<div><kbd>SWITCH</kbd> <span>Change player</span></div>'}
       </div>`
@@ -432,7 +530,7 @@ export function pauseModalBody(app) {
         <div><kbd>Shift</kbd> <span>Sprint</span></div>
         <div><kbd>Space</kbd> <span>Pass · tackle · call for pass</span></div>
         <div><kbd>V</kbd> / <kbd>Shift</kbd>+<kbd>Space</kbd> <span>Through ball</span></div>
-        <div><kbd>F</kbd> hold, release in green <span>Timed finish</span></div>
+        ${keyShots}
         <div><kbd>F</kbd> tap <span>Slide tackle</span></div>
         ${m.userControl === 'pro' ? '' : '<div><kbd>Q</kbd> <span>Switch player</span></div>'}
         <div><kbd>Esc</kbd> / <kbd>P</kbd> <span>Pause</span></div>
@@ -442,6 +540,7 @@ export function pauseModalBody(app) {
       <div class="pause-actions">
         <button class="btn btn-lime btn-block" data-action="toggle-pause">${icon('play', 16)} Resume match</button>
         <button class="btn btn-ghost btn-block" data-action="toggle-sound">${icon(snd ? 'sound' : 'mute', 16)} Sound: ${snd ? 'on' : 'off'}</button>
+        <button class="btn btn-ghost btn-block" data-action="open-camera" data-from="pause">${icon('tv', 16)} Camera: ${esc(camType.name)}${cam.custom ? ' · Custom' : ''}</button>
         ${m.mode === 'freeplay' ? `<button class="btn btn-ghost btn-block" data-action="hud-touch-toggle">${icon('shirt', 16)} Touch controls: ${touch ? 'on' : 'off'}</button>` : ''}
         <button class="btn btn-ghost btn-block" data-action="quit-match">${icon('x', 16)} Quit match${m.mode === 'freeplay' ? '' : ' (forfeit)'}</button>
       </div>
@@ -480,11 +579,76 @@ export function halftimeModalBody(app) {
         <h3>${icon('star', 16)} Your best so far</h3>
         ${ratings.map((r) => `<div class="ht-star-row"><span class="hs-num">${r.number}</span><b>${esc(r.name)}</b>${r.goals ? `<small>${r.goals}G${r.assists ? ` ${r.assists}A` : ''}</small>` : r.assists ? `<small>${r.assists}A</small>` : ''}<i>${r.rating.toFixed(1)}</i></div>`).join('')}
       </div>
-      <p class="pause-tip">${m.mode === 'career' || m.mode === 'national' ? 'The second half starts with the opposition kickoff. Find space, call for the ball and get your rating up.' : 'The second half starts with the opposition kickoff. The camera stays behind your goal — you attack up the pitch.'}</p>
+      <p class="pause-tip">${m.mode === 'career' || m.mode === 'national' ? 'The second half starts with the opposition kickoff. Find space, call for the ball and get your rating up.' : (cameraType(app.save.settings.camera?.type).mode === 'end' ? 'The second half starts with the opposition kickoff. Your team attacks up the screen — the controls follow the camera.' : 'The second half starts with the opposition kickoff. The camera stays on the main stand — you attack to the right.')}</p>
     </div>
     <div class="modal-foot">
       <button class="btn btn-ghost" data-action="quit-match">Quit</button>
       <button class="btn btn-lime" data-action="start-second-half">${icon('play', 16)} Start second half</button>
+    </div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Camera settings modal (FC 26 style)
+// ---------------------------------------------------------------------------
+
+export function cameraModalBody(app, md) {
+  const s = normalizeCameraSettings(app.save.settings.camera);
+  const type = cameraType(s.type);
+  const mode = type.mode;
+  const live = app.ui.screen === 'match' && !!app.match;
+  const sliders = CAMERA_SLIDERS.filter((sl) => sl.modes.includes(mode));
+  const typeCards = CAMERA_TYPE_ORDER.map((id) => {
+    const t = CAMERA_TYPES[id];
+    const sel = id === s.type;
+    return `<button class="cam-type ${sel ? 'selected' : ''}" data-action="cam-type" data-id="${id}" aria-pressed="${sel}">
+      <b>${esc(t.name)}</b><small>${esc(t.desc)}</small>
+      ${sel ? `<span class="ct-check">${icon('check', 12)}</span>` : ''}
+    </button>`;
+  }).join('');
+  const sliderHtml = sliders.map((sl) => {
+    const v = s[sl.key];
+    const p = ((v - sl.min) / Math.max(1, sl.max - sl.min)) * 100;
+    return `<label class="cam-slider ${s.custom ? '' : 'locked'}">
+      <span class="cs-head"><b>${esc(sl.label)}</b><span class="cs-val" data-cam-val="${sl.key}">${v}</span></span>
+      <input type="range" min="${sl.min}" max="${sl.max}" step="1" value="${v}" data-cam-range="${sl.key}" style="--p:${p}%" aria-label="${esc(sl.label)}" ${s.custom ? '' : 'disabled'}>
+      <small>${esc(sl.hint)}</small>
+    </label>`;
+  }).join('');
+  const note = mode === 'end'
+    ? `<div class="cam-note">${icon('info', 13)} <span>End to End sits high behind your goal. Your controls turn with the camera: up attacks, and left and right move across the pitch.</span></div>`
+    : mode === 'pro'
+      ? `<div class="cam-note">${icon('info', 13)} <span>Pro stays close to the player you control. Height and Zoom do not apply; use the Pro sliders below.</span></div>`
+      : '';
+  const customRow = `<div class="cam-custom-row">
+      <div class="cc-txt"><b>Custom Camera Settings</b><small>${s.custom ? 'Sliders are on. Tune this camera to your liking.' : 'Using the standard settings for this camera. Pick Custom to edit the sliders.'}</small></div>
+      <div class="seg cam-seg">
+        <button class="seg-btn ${!s.custom ? 'selected' : ''}" data-action="cam-custom" data-value="0">Default</button>
+        <button class="seg-btn ${s.custom ? 'selected' : ''}" data-action="cam-custom" data-value="1">Custom</button>
+      </div>
+    </div>`;
+  const powerRow = `<div class="cam-power-row">
+      <div class="cc-txt"><b>Power Shot Zoom</b><small>Zoom in a little while you charge a POWER shot.</small></div>
+      <div class="seg cam-seg">
+        <button class="seg-btn ${!s.powerZoom ? 'selected' : ''}" data-action="cam-power" data-value="0">Off</button>
+        <button class="seg-btn ${s.powerZoom ? 'selected' : ''}" data-action="cam-power" data-value="1">On</button>
+      </div>
+    </div>`;
+  const liveNote = live
+    ? `<span class="cam-live">${icon('tv', 13)} Preview updates live behind this panel</span>`
+    : '';
+  return `${modalHead('Game settings', 'Camera settings', 'Pick a camera and fine-tune it, like EA Sports FC.')}
+    <div class="modal-body cam-body">
+      <div class="cam-label">Camera</div>
+      <div class="cam-types">${typeCards}</div>
+      ${note}
+      ${customRow}
+      <div class="cam-sliders">${sliderHtml}</div>
+      ${powerRow}
+    </div>
+    <div class="modal-foot cam-foot">
+      ${liveNote}
+      <button class="btn btn-ghost btn-sm" data-action="cam-reset">${icon('refresh', 14)} Reset to default</button>
+      <button class="btn btn-lime btn-sm" data-action="close-camera">${icon('check', 15)} Done</button>
     </div>`;
 }
 

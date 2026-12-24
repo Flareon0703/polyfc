@@ -52,6 +52,11 @@ export function staminaFactor(p) {
   return 0.82 + 0.18 * clamp(p.stamina / 100, 0, 1);
 }
 
+/** How well a keeper reads danger (0.3..1); better defenders read more. */
+export function keeperSkill(gk) {
+  return clamp(((gk.attrs?.defending ?? 70) - 58) / 32, 0.3, 1);
+}
+
 /** Closest distance from a point to a segment, plus the segment parameter t. */
 export function pointSegment(px, pz, ax, az, bx, bz) {
   const abx = bx - ax;
@@ -95,6 +100,7 @@ export function normalizeInput(raw = {}) {
     shootUp: !!raw.shootUp,
     switchPlayer: !!raw.switchPlayer,
     through: !!raw.through,
+    shotType: raw.shotType || 'normal',
   };
 }
 
@@ -134,8 +140,10 @@ export function makeRuntimePlayer(src, team, teamIndex, attackDir, slot) {
     lungeDirX: 0, lungeDirZ: 0, slideDirX: 0, slideDirZ: 0,
     lungeResolved: false,
     stunTimer: 0, tackleCooldown: 0, kickTimer: 0, diveTimer: 0, diveDirX: 0,
+    smotherReadyAt: 0, shotSeqSeen: null, shotReadTimer: 0,
     holdTimer: 0, decisionTimer: 0.3, controlUntil: 0,
-    runAmount: 0, runPhase: Math.random() * Math.PI * 2, celebrate: false,
+    runAmount: 0, runPhase: Math.random() * Math.PI * 2,
+    celebrate: false, celebrateMode: null, celebrateTX: 0, celebrateTZ: 0, dejected: false,
     rating: 6.0,
     stats: {
       goals: 0, assists: 0, shots: 0, shotsOnTarget: 0, passes: 0, passesCompleted: 0,
