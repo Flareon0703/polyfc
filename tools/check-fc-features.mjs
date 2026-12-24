@@ -8,6 +8,9 @@ import { buildClubLineup } from '../src/engine/lineup.js';
 import {
   CAMERA_TYPES, CAMERA_TYPE_ORDER, CAMERA_SLIDERS, DEFAULT_CAMERA_SETTINGS, cameraType, normalizeCameraSettings, cameraLens,
 } from '../src/data/cameras.js';
+import {
+  LOOK_SKINS, LOOK_HAIRS, LOOK_STYLES, LOOK_BOOTS, LOOK_ACCESSORIES, defaultLook, normalizeLook,
+} from '../src/data/look.js';
 
 function team(clubId) {
   const club = CLUBS[clubId];
@@ -228,6 +231,8 @@ check('preset competitive', comp.preset.id === 'competitive' && comp.preset.pass
 // over, opponents slump, the ball drops in the net and kickoff resets it all.
 {
   const eng = makeEngine();
+  // Let two seconds of normal play roll first so the replay buffer has build-up.
+  for (let i = 0; i < 200; i++) eng.step(1 / 60, {});
   const scorer = eng.teams[0].outfield.find((q) => q.role === 'FWD');
   const gk = eng.teams[1].gk;
   for (const q of eng.players) { q.x = q.teamIndex === 1 ? 14 : -14; q.z = q.teamIndex === 1 ? 12 : -12; q.vx = 0; q.vz = 0; }
@@ -266,10 +271,49 @@ check('preset competitive', comp.preset.id === 'competitive' && comp.preset.pass
     `corner distance ${startCornerDist.toFixed(1)} -> ${minCornerDist.toFixed(1)} slide=${sawSlide}`);
   check('team-mates run over to celebrate', mates.length >= 1 && mateRan > 2, `mates=${mates.length} ran=${mateRan.toFixed(1)}m`);
   check('ball drops into the net during the celebration', ballNetLow, `ball y=${b.y.toFixed(2)} z=${b.z.toFixed(2)}`);
-  for (let i = 0; i < 500 && eng.phase === 'goal'; i++) eng.step(1 / 60, {});
+  // After the celebration the match cuts to the recorded goal replay.
+  let replayClip = null;
+  let replayTimerStart = 0;
+  const phasesSeen = new Set([eng.phase]);
+  for (let i = 0; i < 700 && (eng.phase === 'goal' || eng.phase === 'replay'); i++) {
+    eng.step(1 / 60, {});
+    phasesSeen.add(eng.phase);
+    if (eng.phase === 'replay' && !replayClip && eng.lastReplay) {
+      replayClip = eng.lastReplay;
+      replayTimerStart = eng.replayTimer;
+    }
+  }
+  const lastFrame = replayClip ? replayClip.frames[replayClip.frames.length - 1] : null;
+  const replayOk = !!replayClip && replayClip.frames.length >= 50
+    && replayClip.duration >= 2.4 && replayClip.duration <= 3.2
+    && replayClip.playTime > replayClip.duration && replayClip.dir === 1 && replayClip.team === 0
+    && replayTimerStart > 3
+    && !!lastFrame && Math.abs(lastFrame.ball.z) >= 31.9 && Math.abs(lastFrame.ball.z) <= 33.7;
+  check('goal replay is recorded before kickoff', replayOk,
+    replayClip
+      ? `frames=${replayClip.frames.length} clip=${replayClip.duration.toFixed(1)}s play=${replayClip.playTime}s dir=${replayClip.dir} lastBallZ=${lastFrame?.ball.z.toFixed(1)}`
+      : 'no replay clip');
   const resetOk = eng.phase === 'play' && eng.celebration === null
     && eng.players.every((p) => !p.celebrate && !p.dejected && p.celebrateMode === null);
-  check('celebration ends with a clean kickoff', resetOk, `phase=${eng.phase} timer=${eng.goalTimer.toFixed(2)}`);
+  check('celebration and replay end with a clean kickoff', resetOk, `phase=${eng.phase} seen=${[...phasesSeen].join('>')}`);
+}
+
+// 10b. The replay buffer stays small, and a replay can be skipped to the kickoff.
+{
+  const eng = makeEngine();
+  for (let i = 0; i < 600; i++) eng.step(1 / 60, {});
+  const buffered = eng.replayBuffer.length;
+  check('replay buffer stays small', buffered >= 20 && buffered <= 140, `frames=${buffered}`);
+  const idle = eng.skipReplay();
+  eng.phase = 'replay';
+  eng.replayTimer = 2;
+  eng.lastReplay = {
+    team: 0, dir: 1, duration: 0, playTime: 3.7, goalX: 0, goalY: 0.5, goalZ: 32,
+    frames: [{ t: 0, ball: { x: 0, y: 0.42, z: 30, vx: 0, vz: 0 }, players: [] }],
+  };
+  const skipped = eng.skipReplay();
+  check('replay can be skipped to the kickoff', idle === false && skipped === true && eng.phase === 'play' && eng.lastReplay === null,
+    `idle=${idle} skipped=${skipped} phase=${eng.phase}`);
 }
 
 // 11. FC-style camera types and custom camera settings.
@@ -327,6 +371,24 @@ check('preset competitive', comp.preset.id === 'competitive' && comp.preset.pass
   check('portrait phones widen and pull back the chosen camera', portrait.fov > tele.fov + 3 && portrait.side > tele.side + 2,
     `fov ${tele.fov} -> ${portrait.fov.toFixed(1)}, side ${tele.side} -> ${portrait.side.toFixed(1)}`);
   check('unknown camera falls back to Tele Broadcast', cameraType('missing').id === 'tele');
+}
+
+// 12. Character customisation: look options, clean loading and your player on the pitch.
+{
+  const d = defaultLook();
+  const colors = [...LOOK_SKINS, ...LOOK_HAIRS, ...LOOK_BOOTS];
+  check('character look options are valid', LOOK_SKINS.length >= 6 && LOOK_HAIRS.length >= 6 && LOOK_STYLES.length >= 4
+    && LOOK_BOOTS.length >= 5 && LOOK_ACCESSORIES.length >= 4 && colors.every((o) => /^#[0-9A-Fa-f]{6}$/.test(o.color)));
+  const clean = normalizeLook({ skin: 99, hair: -3, style: 'mohawk', boots: 'x', accessory: 'jetpack', number: 500 });
+  check('character look loads clean', clean.skin === d.skin && clean.hair === d.hair && clean.style === d.style
+    && clean.boots === d.boots && clean.accessory === d.accessory && clean.number === 99, JSON.stringify(clean));
+  const valid = normalizeLook({ skin: 5, hair: 3, style: 'curly', boots: 2, accessory: 'headband', number: 17 });
+  check('character look keeps valid choices', valid.skin === 5 && valid.hair === 3 && valid.style === 'curly'
+    && valid.boots === 2 && valid.accessory === 'headband' && valid.number === 17);
+  const eng = makeEngine();
+  const stars = eng.players.filter((p) => p.userStar);
+  check('user team has one star player for the custom look', stars.length === 1 && stars[0].teamIndex === 0 && stars[0].role === 'FWD',
+    stars.map((p) => `${p.name} #${p.number} ${p.role}`).join(', '));
 }
 
 console.log(failed ? `FAILED ${failed}` : 'ALL FEATURE CHECKS PASSED');

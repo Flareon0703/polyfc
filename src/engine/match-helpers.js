@@ -128,6 +128,9 @@ export function makeRuntimePlayer(src, team, teamIndex, attackDir, slot) {
     attackDir,
     isGK,
     isPro: !!src.isPro,
+    // In modes without a career pro, the first forward of the user's team
+    // wears the saved custom look ("your striker").
+    userStar: teamIndex === 0 && !isGK && src.role === 'FWD' && slot === 0,
     attrs,
     stamina: staminaMax,
     staminaMax,

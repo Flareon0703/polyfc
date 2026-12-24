@@ -296,6 +296,8 @@ export default {
     this.kickoffTeam = 1 - teamIndex;
     this.lastCompletedPass = null;
     this.lastGoal = goal;
+    // Freeze the last seconds of play for the slow-motion goal replay.
+    this.captureReplay(teamIndex);
     this.setPiece = null;
     this.userCharge = 0;
     this.userShootArmed = false;

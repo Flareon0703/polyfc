@@ -122,7 +122,7 @@ export function homeScreen(app) {
         <p>Choose any two clubs, pick your playstyle and difficulty, then play. No table, no pressure, just the game.</p>
         <ul class="mode-list">
           <li>${icon('check', 14)} Any club against any club</li>
-          <li>${icon('check', 14)} 2 to 6 minute matches with FC-style camera settings and goal celebrations</li>
+          <li>${icon('check', 14)} 2 to 6 minute matches with FC-style cameras, goal replays and celebrations</li>
           <li>${icon('check', 14)} Casual, Pro or Legend opponents</li>
           <li>${icon('check', 14)} Keyboard or touch controls</li>
         </ul>

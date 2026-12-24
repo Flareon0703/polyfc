@@ -21,6 +21,39 @@ function gradientTexture(stops) {
   return tex;
 }
 
+// Tiled mown-grass texture: soft blade speckles and gentle mower bands. It is
+// drawn near white so each stripe's colour tints it.
+function grassTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = 128; cv.height = 128;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 2800; i++) {
+    const x = Math.random() * 128;
+    const y = Math.random() * 128;
+    const dark = Math.random() < 0.5;
+    ctx.fillStyle = dark
+      ? `rgba(16, 54, 30, ${0.05 + Math.random() * 0.13})`
+      : `rgba(255, 255, 226, ${0.04 + Math.random() * 0.1})`;
+    ctx.fillRect(x, y, 1.15, 2 + Math.random() * 4);
+  }
+  for (let y = 0; y < 128; y += 32) {
+    const g = ctx.createLinearGradient(0, y, 0, y + 32);
+    g.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    g.addColorStop(0.5, 'rgba(0, 0, 0, 0.07)');
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, y, 128, 32);
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 function adTexture(text, bg, fg) {
   const cv = document.createElement('canvas');
   cv.width = 512; cv.height = 96;
@@ -57,7 +90,7 @@ export function createStadium({ homeClub, awayClub } = {}) {
   const accent = homeColors.accent ?? '#D7FF3F';
 
   // ---- Sky dome -----------------------------------------------------------
-  const skyTex = track(gradientTexture([[0, '#103447'], [0.45, '#0A2224'], [1, '#07130F']]));
+  const skyTex = track(gradientTexture([[0, '#123D55'], [0.42, '#0B292C'], [1, '#07130F']]));
   const sky = new THREE.Mesh(
     track(new THREE.SphereGeometry(150, 24, 12)),
     basic({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false }),
@@ -72,7 +105,7 @@ export function createStadium({ homeClub, awayClub } = {}) {
   ground.receiveShadow = true;
   group.add(ground);
 
-  const apron = new THREE.Mesh(track(new THREE.PlaneGeometry(halfW * 2 + 14, halfL * 2 + 14)), lambert({ color: '#143A2A' }));
+  const apron = new THREE.Mesh(track(new THREE.PlaneGeometry(halfW * 2 + 14, halfL * 2 + 14)), lambert({ color: '#184831' }));
   apron.rotation.x = -Math.PI / 2;
   apron.position.y = -0.03;
   apron.receiveShadow = true;
@@ -81,8 +114,11 @@ export function createStadium({ homeClub, awayClub } = {}) {
   const stripeCount = 16;
   const stripeLen = (halfL * 2) / stripeCount;
   const stripeGeo = track(new THREE.PlaneGeometry(halfW * 2, stripeLen));
-  const stripeMatA = lambert({ color: '#2E8254' });
-  const stripeMatB = lambert({ color: '#29744A' });
+  const grassTex = track(grassTexture());
+  grassTex.repeat.set((halfW * 2) / 6.5, stripeLen / 6.5);
+  // Slightly richer two-tone stripes with grass grain on top.
+  const stripeMatA = lambert({ color: '#3F9E67', map: grassTex });
+  const stripeMatB = lambert({ color: '#38925D', map: grassTex });
   for (let i = 0; i < stripeCount; i++) {
     const s = new THREE.Mesh(stripeGeo, i % 2 === 0 ? stripeMatA : stripeMatB);
     s.rotation.x = -Math.PI / 2;
@@ -92,7 +128,7 @@ export function createStadium({ homeClub, awayClub } = {}) {
   }
 
   // ---- Pitch markings -----------------------------------------------------
-  const lineMat = basic({ color: '#E9F6E4', transparent: true, opacity: 0.88 });
+  const lineMat = basic({ color: '#EEF9E8', transparent: true, opacity: 0.92 });
   const addLine = (w, l, x, z) => {
     const m = new THREE.Mesh(track(new THREE.PlaneGeometry(w, l)), lineMat);
     m.rotation.x = -Math.PI / 2;
@@ -117,6 +153,20 @@ export function createStadium({ homeClub, awayClub } = {}) {
   centreSpot.position.y = 0.015;
   group.add(centreSpot);
 
+  // Corner arcs: a quarter circle tucked inside each corner flag.
+  const cornerArcGeo = track(new THREE.RingGeometry(0.72, 0.88, 10, 1, 0, Math.PI / 2));
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const arc = new THREE.Mesh(cornerArcGeo, lineMat);
+      arc.rotation.x = -Math.PI / 2;
+      arc.rotation.z = Math.atan2(sz, -sx) - Math.PI / 4;
+      arc.position.set(sx * halfW, 0.014, sz * halfL);
+      group.add(arc);
+    }
+  }
+
+  const penArcGeo = track(new THREE.RingGeometry(8.38, 8.56, 22, 1, 0, Math.PI * 0.848));
+
   for (const dir of [-1, 1]) {
     const goalLine = dir * halfL;
     const boxLineZ = goalLine - dir * boxDepth;
@@ -130,10 +180,17 @@ export function createStadium({ homeClub, awayClub } = {}) {
     addLine(T, sixDepth, -sixHalfW, sixLineZ + dir * sixDepth * 0.5);
     addLine(T, sixDepth, sixHalfW, sixLineZ + dir * sixDepth * 0.5);
     // Penalty spot
+    const spotZ = goalLine - dir * 8;
     const spot = new THREE.Mesh(spotGeo, lineMat);
     spot.rotation.x = -Math.PI / 2;
-    spot.position.set(0, 0.015, goalLine - dir * 8);
+    spot.position.set(0, 0.015, spotZ);
     group.add(spot);
+    // Penalty arc (the "D") where the box meets the 8.5 m circle.
+    const arc = new THREE.Mesh(penArcGeo, lineMat);
+    arc.rotation.x = -Math.PI / 2;
+    arc.rotation.z = dir > 0 ? 0.238 : Math.PI + 0.238;
+    arc.position.set(0, 0.014, spotZ);
+    group.add(arc);
   }
 
   // ---- Goals --------------------------------------------------------------

@@ -9,6 +9,13 @@ import {
 } from './match-helpers.js';
 
 const KICKOFF_PROGRESS = { GK: 0.03, DEF: 0.27, MID: 0.42, FWD: 0.455 };
+// Goal replay: a rolling ~4 s snapshot buffer sampled at 30 Hz, trimmed to the
+// last 3 s before the goal and played back in slow motion after the celebration.
+const REPLAY_RATE = 1 / 30;
+const REPLAY_KEEP = 4.2;
+const REPLAY_CLIP = 3.0;
+const REPLAY_PLAY = 3.7;
+const REPLAY_MIN_FRAMES = 12;
 
 export class MatchCore {
   constructor(config) {
@@ -37,6 +44,10 @@ export class MatchCore {
     this.goalTimer = 0;
     this.celebration = null;
     this.lastGoal = null;
+    this.replayBuffer = [];
+    this.replayAcc = 0;
+    this.lastReplay = null;
+    this.replayTimer = 0;
     this.kickoffTeam = 0;
     this.secondHalfKickoffTeam = 1;
     this.activeId = null;
@@ -190,6 +201,57 @@ export class MatchCore {
   }
 
   // -------------------------------------------------------------------------
+  // Goal replay
+  // -------------------------------------------------------------------------
+
+  /** Save one lightweight snapshot of the ball and every player. */
+  recordReplayFrame() {
+    const b = this.ball;
+    this.replayBuffer.push({
+      t: this.time,
+      ball: { x: b.x, y: b.y, z: b.z, vx: b.vx, vz: b.vz },
+      players: this.players.map((p) => ({
+        id: p.id, x: p.x, z: p.z, vx: p.vx, vz: p.vz, dirX: p.dirX, dirZ: p.dirZ,
+        kickTimer: p.kickTimer, slideTimer: p.slideTimer, diveTimer: p.diveTimer, diveDirX: p.diveDirX,
+      })),
+    });
+    const keepFrom = this.time - REPLAY_KEEP;
+    while (this.replayBuffer.length && this.replayBuffer[0].t < keepFrom) this.replayBuffer.shift();
+  }
+
+  /** Called the moment a goal is scored: cut the last seconds into a replay clip. */
+  captureReplay(goalTeam) {
+    this.recordReplayFrame();
+    const buf = this.replayBuffer;
+    const endT = this.time;
+    const from = endT - REPLAY_CLIP;
+    const clip = buf.filter((f) => f.t >= from);
+    const t0 = clip[0]?.t ?? endT;
+    const frames = clip.map((f) => ({ t: f.t - t0, ball: f.ball, players: f.players }));
+    const duration = frames.length ? frames[frames.length - 1].t : 0;
+    if (frames.length < REPLAY_MIN_FRAMES || duration < 0.6) {
+      this.lastReplay = null;
+      return;
+    }
+    const b = this.ball;
+    this.lastReplay = {
+      team: goalTeam,
+      dir: this.teams[goalTeam]?.attackDir ?? (b.z >= 0 ? 1 : -1),
+      frames,
+      duration,
+      playTime: REPLAY_PLAY,
+      goalX: b.x, goalY: b.y, goalZ: b.z,
+    };
+  }
+
+  /** Jump straight from the replay to the kickoff (tap, key or Skip button). */
+  skipReplay() {
+    if (this.phase !== 'replay') return false;
+    this.resetKickoff(this.kickoffTeam);
+    return true;
+  }
+
+  // -------------------------------------------------------------------------
   // Kickoffs and phases
   // -------------------------------------------------------------------------
 
@@ -202,6 +264,10 @@ export class MatchCore {
     this.forcePass = null;
     this.setPiece = null;
     this.celebration = null;
+    this.replayBuffer = [];
+    this.replayAcc = 0;
+    this.lastReplay = null;
+    this.replayTimer = 0;
     this.lastCompletedPass = null;
     this.callCooldown = 0;
     this.manualSwitchTimer = 0;
@@ -295,6 +361,28 @@ export class MatchCore {
       this.goalTimer -= dt;
       this.updateCelebration(dt);
       if (this.goalTimer <= 0) {
+        // Cut to the goal replay, or go straight to the kickoff if the clip is too short.
+        if (this.lastReplay && this.lastReplay.frames.length >= REPLAY_MIN_FRAMES) {
+          this.phase = 'replay';
+          this.replayTimer = this.lastReplay.playTime;
+          this.replayBuffer = [];
+          this.replayAcc = 0;
+          this.userCharge = 0;
+          this.userShootArmed = false;
+          this.emit({ type: 'replay', team: this.lastReplay.team });
+        } else {
+          this.resetKickoff(this.kickoffTeam);
+        }
+      }
+      return;
+    }
+
+    if (this.phase === 'replay') {
+      this.time += dt;
+      this.replayTimer -= dt;
+      const raw = rawInput ?? {};
+      // Any action button (or a tap on the pitch, handled in main.js) skips the replay.
+      if (this.replayTimer <= 0 || raw.pass || raw.through || raw.shootDown || raw.shootUp || raw.switchPlayer) {
         this.resetKickoff(this.kickoffTeam);
       }
       return;
@@ -326,6 +414,12 @@ export class MatchCore {
     ];
 
     this.movePlayers(dt, input);
+    // Snapshot the live match at ~30 Hz so every goal has a replay ready.
+    this.replayAcc += dt;
+    if (this.replayAcc >= REPLAY_RATE) {
+      this.replayAcc = 0;
+      this.recordReplayFrame();
+    }
     this.updateBall(dt);
     this.resolveUserTackle();
     this.resolveAITackles();

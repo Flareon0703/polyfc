@@ -17,7 +17,7 @@ Any static file server works too (for example `npx serve .` or `python -m http.s
 ## Modes
 
 - **Manager Mode** — take a job at one of eight real clubs. Five live ratings (Board, Fans, Tactical, Man-management, Media) decide your grade and whether the board keeps faith. Set training focus and team talks, switch between six playstyles with growing familiarity, manage morale, chase the Golden Boot and survive the board's expectations across a 14-round double round-robin season.
-- **Player Career Mode** — build a pro from four origins, each with a three-chapter backstory, an origin trait and a personal rival. Pick your national team in setup (48 nations across 6 continents). Play matches as your pro (or simulate), earn attribute points (AP), upgrade attributes, master your playstyle, make story decisions, chase milestones, win the Ballon d'Or, answer national team call-ups and pick your next club from contract offers at the end of each season.
+- **Player Career Mode** — build a pro from four origins, each with a three-chapter backstory, an origin trait and a personal rival. Pick your national team in setup (48 nations across 6 continents). Play matches as your pro (or simulate), earn attribute points (AP), upgrade attributes, master your playstyle, make story decisions, chase milestones, win the Ballon d'Or, answer national team call-ups and pick your next club from contract offers at the end of each season. Customise your pro's look — skin tone, hair colour and style, boots, accessory and shirt number — from the shirt button in the top bar.
 - **World Cup** — pick one of 16 national teams, get drawn into one of four seeded groups and lead your nation through three group matchdays, the quarter-finals, the semi-finals and the final. Play or simulate every match. Every match earns attribute points (AP); spend them to make your squad stronger.
 - **Freeplay** — any club against any club, any playstyle, three difficulty levels, 2–6 minute matches and a choice of **Authentic** or **Competitive** gameplay preset. Nothing is saved to a league.
 
@@ -54,6 +54,9 @@ Any static file server works too (for example `npx serve .` or `python -m http.s
 - **Attacking movement** — wingers curve their runs inside, central midfielders underlap, and the AI presses and intercepts according to the preset.
 - **Camera settings (FC 26 style)** — pick a camera in **Camera settings** (from the camera button in the top bar, the Freeplay setup screen, or the pause menu in any match). There are eight cameras: **Tele Broadcast** (default), **Broadcast**, **Tactical**, **Co-op**, **Classic**, **Dynamic**, **Pro** (stays close to the player you control) and **End to End** (high behind your goal, following play from end to end). Every camera pans with the ball and zooms in near either penalty box. Switch **Custom Camera Settings** to *Custom* to unlock FC-style sliders: **Height** and **Zoom** (0–20), **Far Side Focus** (0–10, side-on cameras), **Pro Camera Zoom / Speed / Swing** (0–20, Pro camera only), and **Power Shot Zoom** (zoom in a little while you charge a POWER shot). Default mode ignores the sliders and uses the camera's standard values. The pause menu opens the panel beside the live pitch so changes preview at once; *Reset to default* restores the standard values. Settings are saved with the rest of your progress.
 - **Goal celebrations** — on a goal the picture cuts to a low camera on the scorer: he runs for the corner flag, slides on his knees and is mobbed by team-mates while the conceding side slumps, confetti falls from the stands and a broadcast goal card shows the scorer, minute, assist and score. A timed finish pops a PERFECT badge, and shots off the woodwork get their own banner and crowd reaction.
+- **Goal replay** — after the celebration the match cuts to a slow-motion replay of the last three seconds before the ball crossed the line, from a low camera beside the goal. The REPLAY badge shows the scorer and minute; press `Space` (any action key works), tap the pitch or press **Skip** to jump straight to the kickoff. The replay is recorded from normal play at about 30 frames a second, so it is always ready when a goal goes in.
+- **Your player (character customisation)** — open **Customise your character** from the shirt button in the top bar. Pick skin tone, hair colour, hair style (short, buzz, curly, long or bald), boots, an accessory (headband, wristbands or ankle tape) and a shirt number, with a live 3D preview in your team's kit. Your look shows on your pro in Player Career and national matches, and on your team's first forward in Freeplay, Manager and World Cup live matches. Your shirt number shows on your character in every live match and carries into a new career; **Reset look** returns everything, including your pro's number, to the defaults.
+- **Graphics** — mown-grass texture and two-tone stripes, corner arcs and penalty arcs, a patterned match ball, a cooler fill light and sharper 2048px shadows on desktop (phones keep a lighter 1024px shadow map and pixel ratio).
 
 ## Controls (live match)
 
@@ -71,14 +74,15 @@ Any static file server works too (for example `npx serve .` or `python -m http.s
 | `Q` | Switch player (Manager / Freeplay) |
 | `Esc` / `P` | Pause |
 | `M` | Sound on/off |
+| `Space` / tap (during a replay) | Skip the goal replay to the kickoff |
 
 On touch devices an on-screen stick appears bottom-left, with PASS / THRU / SHOOT / CURVE / POWER / CHIP / SLIDE / SWITCH buttons bottom-right. Push the stick to the edge to sprint. Hold any shot button and release in the green zone to time a finish. In Player Career the SWITCH button is hidden because you only control your pro.
 
-The side-on cameras (Tele Broadcast, Broadcast, Tactical, Co-op, Classic, Dynamic and Pro) sit on the main stand (world -x) looking across the pitch. Screen-right is +z, so your team attacks to the right: `D` / right runs toward the opponent goal and `W` / up goes across the pitch (the touch stick uses the same directions). The camera pans with the ball, zooms in as play reaches either box and widens on tall phone screens, where it tracks the ball more tightly. **Pro** stays low and close on the player you control and swings ahead of the play. **End to End** sits high behind your goal, moves along the pitch with the ball and turns the controls with the camera: up attacks, left and right move across the pitch (keyboard and touch stick alike), and the pause tip reminds you. In landscape phones and tablets the HUD moves the player strip to the top-left so the pitch stays clear (hidden on very narrow landscape phones to keep the scoreboard clear). On a goal the camera cuts to a close-up of the scorer until the kickoff; the match HUD shows a TV live tag, the goal card and a timed-finish badge, and on touch screens the buttons fade away during the celebration and come back for the kickoff.
+The side-on cameras (Tele Broadcast, Broadcast, Tactical, Co-op, Classic, Dynamic and Pro) sit on the main stand (world -x) looking across the pitch. Screen-right is +z, so your team attacks to the right: `D` / right runs toward the opponent goal and `W` / up goes across the pitch (the touch stick uses the same directions). The camera pans with the ball, zooms in as play reaches either box and widens on tall phone screens, where it tracks the ball more tightly. **Pro** stays low and close on the player you control and swings ahead of the play. **End to End** sits high behind your goal, moves along the pitch with the ball and turns the controls with the camera: up attacks, left and right move across the pitch (keyboard and touch stick alike), and the pause tip reminds you. In landscape phones and tablets the HUD moves the player strip to the top-left so the pitch stays clear (hidden on very narrow landscape phones to keep the scoreboard clear). On a goal the camera cuts to a close-up of the scorer; after the celebration it cuts to the slow-motion goal replay from beside the goal, then back to your camera for the kickoff. The match HUD shows a TV live tag, the goal card, a timed-finish badge and the REPLAY badge with a **Skip** button, and on touch screens the buttons fade away during the celebration and the replay and come back for the kickoff.
 
 ## Saving
 
-Progress is saved automatically in `localStorage` under `polyfc-save-v1` (manager career, player career, World Cup, settings and freeplay setup).
+Progress is saved automatically in `localStorage` under `polyfc-save-v1` (manager career, player career, World Cup, settings, your player look and freeplay setup).
 
 The repository root is the website root, so a push to `main` updates the GitHub Pages site.
 
@@ -95,10 +99,10 @@ polyfc/
     main.js             app state, router, match loop, input
     state.js            save/load
     audio.js            synthesized WebAudio sound effects
-    data/               clubs, nations, teams, rivalries, playstyles, origins, squads, gameplay presets, cameras
+    data/               clubs, nations, teams, rivalries, playstyles, origins, squads, gameplay presets, cameras, player look
     engine/             headless simulation, World Cup engine, national team engine, live 7-a-side match engine (match*.js)
-    ui/                 home, manager, career, national, worldcup, match HUD, shared parts
-    three/              stadium, player models, match view
+    ui/                 home, manager, career, national, worldcup, match HUD, character menu, shared parts
+    three/              stadium, player models, character preview, match view
   tools/                headless smoke and balance scripts (Node)
 ```
 
@@ -107,7 +111,7 @@ polyfc/
 ```bash
 node tools/smoke.mjs match|manager|career|all   # headless engine + mode checks
 node tools/check-sack.mjs                      # mid-season sacking review check
-node tools/check-fc-features.mjs               # presets, timed finishing, through balls, shot types, keeper rushing, goal celebrations and camera settings
+node tools/check-fc-features.mjs               # presets, shot types, keeper rushing, goal celebrations, goal replay, camera settings and character look
 node tools/check-world-cup.mjs                 # World Cup draw, bracket, penalties, AP and saves
 node tools/check-career-national.mjs           # Ballon d'Or, call-ups, continental cups, fame migration
 SEEDS=2 MINUTES=4 node tools/style-matrix.mjs  # playstyle balance matrix

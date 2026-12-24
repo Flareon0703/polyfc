@@ -1,10 +1,12 @@
 // Low-poly football player figure with a simple procedural animation rig.
 
 import * as THREE from '../../vendor/three.module.js';
+import { LOOK_SKINS, LOOK_HAIRS, LOOK_BOOTS, normalizeLook } from '../data/look.js';
 
-const SKIN_TONES = ['#F2C9A0', '#E3AC7E', '#C98E63', '#A06F4B', '#77503A', '#F7D9BC', '#8A5A3C'];
-const HAIR_COLORS = ['#1B1512', '#2B1D14', '#3A2A1B', '#141414', '#5A3B22', '#C9A15C'];
-const BOOT_COLORS = ['#0D1110', '#F2F4EF', '#D7FF3F', '#FF6A4A', '#F2B335'];
+const SKIN_TONES = LOOK_SKINS.map((o) => o.color);
+const HAIR_COLORS = LOOK_HAIRS.map((o) => o.color);
+const BOOT_COLORS = LOOK_BOOTS.map((o) => o.color);
+const KIT_COLOR = '#F2F4EF';
 
 let sharedNumberCache = new Map();
 
@@ -28,14 +30,18 @@ function numberTexture(number, color = '#F7FBF2') {
   return tex;
 }
 
-export function createPlayerModel({ kit, number = 10, isGK = false, seed = 0 }) {
+export function createPlayerModel({ kit, number = 10, isGK = false, seed = 0, look = null }) {
   const group = new THREE.Group();
   const rig = new THREE.Group(); // tilts and hops
   group.add(rig);
 
-  const skin = SKIN_TONES[seed % SKIN_TONES.length];
-  const hair = HAIR_COLORS[(seed * 3 + 1) % HAIR_COLORS.length];
-  const boot = BOOT_COLORS[(seed * 5 + 2) % BOOT_COLORS.length];
+  // The user's character uses the saved look; everyone else gets a seeded look.
+  const lk = look ? normalizeLook(look) : null;
+  const skin = lk ? SKIN_TONES[lk.skin] : SKIN_TONES[seed % SKIN_TONES.length];
+  const hair = lk ? HAIR_COLORS[lk.hair] : HAIR_COLORS[(seed * 3 + 1) % HAIR_COLORS.length];
+  const boot = lk ? BOOT_COLORS[lk.boots] : BOOT_COLORS[(seed * 5 + 2) % BOOT_COLORS.length];
+  const hairStyle = lk ? lk.style : 'short';
+  const accessory = lk ? lk.accessory : 'none';
   const shirtColor = isGK ? kit.keeper : kit.shirt;
   const shirtTrim = isGK ? '#101614' : kit.trim;
   const shortsColor = isGK ? '#101614' : kit.shorts;
@@ -77,6 +83,17 @@ export function createPlayerModel({ kit, number = 10, isGK = false, seed = 0 }) 
   const legR = makeLeg(1);
   rig.add(legL, legR);
 
+  // Ankle tape: a white strap just above each boot.
+  if (accessory === 'tape') {
+    const tapeMat = mat(KIT_COLOR);
+    const tapeGeo = new THREE.BoxGeometry(0.2, 0.09, 0.23);
+    for (const leg of [legL, legR]) {
+      const tape = new THREE.Mesh(tapeGeo, tapeMat);
+      tape.position.set(0, -0.71, 0);
+      leg.add(tape);
+    }
+  }
+
   // ---- Torso --------------------------------------------------------------
   const torsoGeo = new THREE.CylinderGeometry(0.31, 0.25, 0.64, 6);
   const torso = new THREE.Mesh(torsoGeo, mShirt);
@@ -117,6 +134,17 @@ export function createPlayerModel({ kit, number = 10, isGK = false, seed = 0 }) 
   const armR = makeArm(1);
   rig.add(armL, armR);
 
+  // Wristbands: white bands on both forearms.
+  if (accessory === 'wristbands') {
+    const bandMat = mat(KIT_COLOR);
+    const bandGeo = new THREE.CylinderGeometry(0.072, 0.072, 0.08, 8);
+    for (const arm of [armL, armR]) {
+      const band = new THREE.Mesh(bandGeo, bandMat);
+      band.position.set(0, -0.52, 0);
+      arm.add(band);
+    }
+  }
+
   // ---- Head ---------------------------------------------------------------
   const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, 0.12, 6), mSkin);
   neck.position.y = 1.55;
@@ -125,10 +153,41 @@ export function createPlayerModel({ kit, number = 10, isGK = false, seed = 0 }) 
   head.position.y = 1.74;
   head.castShadow = true;
   rig.add(head);
-  const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.2, 7, 4, 0, Math.PI * 2, 0, Math.PI * 0.52), mHair);
-  hairCap.position.set(0, 1.775, -0.012);
-  hairCap.rotation.x = -0.18;
-  rig.add(hairCap);
+
+  // Hair by style: short fringe cap, tight buzz, curly afro, long back or shaved.
+  if (hairStyle !== 'bald') {
+    const capGeo = hairStyle === 'buzz'
+      ? new THREE.SphereGeometry(0.198, 8, 4, 0, Math.PI * 2, 0, Math.PI * 0.4)
+      : new THREE.SphereGeometry(0.2, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    const hairCap = new THREE.Mesh(capGeo, mHair);
+    hairCap.position.set(0, hairStyle === 'buzz' ? 1.79 : 1.775, -0.012);
+    hairCap.rotation.x = -0.18;
+    hairCap.castShadow = true;
+    rig.add(hairCap);
+    if (hairStyle === 'curly') {
+      const curls = new THREE.Mesh(new THREE.SphereGeometry(0.235, 9, 6), mHair);
+      curls.position.set(0, 1.86, -0.035);
+      curls.scale.set(1.06, 0.82, 1.04);
+      curls.castShadow = true;
+      rig.add(curls);
+    } else if (hairStyle === 'long') {
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.34, 0.12), mHair);
+      back.position.set(0, 1.59, -0.15);
+      back.castShadow = true;
+      rig.add(back);
+    }
+  }
+
+  // Headband: a slim ring around the forehead.
+  if (accessory === 'headband') {
+    const band = new THREE.Mesh(
+      new THREE.TorusGeometry(0.196, 0.028, 6, 16),
+      mat(KIT_COLOR),
+    );
+    band.position.set(0, 1.785, -0.01);
+    band.rotation.x = Math.PI / 2 + 0.14;
+    rig.add(band);
+  }
 
   // ---- Shirt number on the back ------------------------------------------
   const numPlane = new THREE.Mesh(

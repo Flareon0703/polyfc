@@ -6,6 +6,7 @@ import { ATTRIBUTE_KEYS, getPlayerById } from './data/players.js';
 import { WC_START_AP } from './engine/worldcup.js';
 import { FAME_MAX as CAREER_FAME_MAX } from './engine/national.js';
 import { normalizeCameraSettings } from './data/cameras.js';
+import { normalizeLook } from './data/look.js';
 
 export const SAVE_KEY = 'polyfc-save-v1';
 
@@ -194,6 +195,7 @@ export function defaultSave() {
     career: null,
     worldCup: null,
     settings: { sound: true, matchMinutes: 4, camera: normalizeCameraSettings() },
+    look: normalizeLook(),
     freeplay: {
       clubId: 'liverpool',
       oppId: 'man-utd',
@@ -223,6 +225,7 @@ export function loadSave() {
     if (![2, 4, 6].includes(Number(out.settings.matchMinutes))) out.settings.matchMinutes = base.settings.matchMinutes;
     if (typeof out.settings.sound !== 'boolean') out.settings.sound = base.settings.sound;
     out.settings.camera = normalizeCameraSettings(out.settings.camera);
+    out.look = normalizeLook(out.look);
     if (out.freeplay.styleId && typeof out.freeplay.styleId !== 'string') out.freeplay.styleId = null;
     if (![2, 3, 4, 6].includes(Number(out.freeplay.minutes))) out.freeplay.minutes = base.freeplay.minutes;
     if (!['casual', 'pro', 'legend'].includes(out.freeplay.difficultyId)) out.freeplay.difficultyId = base.freeplay.difficultyId;

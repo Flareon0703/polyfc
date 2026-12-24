@@ -3,6 +3,7 @@
 import { loadSave, writeSave } from './state.js';
 import { Sfx } from './audio.js';
 import { MatchView } from './three/match-view.js';
+import { PlayerPreview } from './three/player-preview.js';
 import { MatchEngine } from './engine/match.js';
 import { CLUBS, CLUB_IDS, getRivalryBetween } from './data/clubs.js';
 import { NATIONS } from './data/nations.js';
@@ -10,7 +11,8 @@ import { PLAYSTYLES, getStyleEngine, styleName } from './data/playstyles.js';
 import { DIFFICULTIES, ORIGINS, POSITIONS } from './data/origins.js';
 import { GAMEPLAY_PRESETS, getPreset, SHOT_TYPES, SHOT_TYPE_ORDER } from './data/gameplay.js';
 import { CAMERA_TYPES, normalizeCameraSettings } from './data/cameras.js';
-import { buildClubLineup } from './engine/lineup.js';
+import { normalizeLook, defaultLook, LOOK_NUMBER_MIN, LOOK_NUMBER_MAX } from './data/look.js';
+import { buildClubLineup, pickProNumber } from './engine/lineup.js';
 import {
   createManagerState, getManagerArchetype, getManagerMatchSetup, simulateManagerMatch, finalizeManagerRound,
   startNextManagerSeason, setManagerStyle, getStyleFamiliarityLabel,
@@ -40,6 +42,7 @@ import {
   mountHud, syncStatic, updateHud, addCommentary, showBanner, showGoalCard, showHudToast, releaseTouchButtons,
   refreshHudSound, pauseModalBody, halftimeModalBody, cameraModalBody, freeplayResultBody,
 } from './ui/match-hud.js';
+import { lookModalBody, lookKit, lookNumber, lookTeamName } from './ui/look.js';
 import { icon, esc, stylePill } from './ui/parts.js';
 
 const $ = (id) => document.getElementById(id);
@@ -64,11 +67,12 @@ const app = {
   keys: new Set(),
   touch: { active: false, id: null, sx: 0, sy: 0 },
   hudRefs: null,
+  lookPreview: null,
   _lastScreen: null,
   _bannerTimer: null,
 };
 
-const CLOSABLE = new Set(['manager-player', 'style-confirm', 'manager-season', 'career-season', 'worldcup-player']);
+const CLOSABLE = new Set(['manager-player', 'style-confirm', 'manager-season', 'career-season', 'worldcup-player', 'look']);
 // Desktop key → shot type, derived from SHOT_TYPES (F normal, G curve, H power, T chip).
 const SHOT_KEY_TO_TYPE = Object.fromEntries(SHOT_TYPE_ORDER.map((id) => [`Key${SHOT_TYPES[id].key}`, id]));
 
@@ -151,6 +155,7 @@ function topbarHtml() {
     </button>
     <div class="topbar-right">
       <span class="topbar-tag">7-a-side · low-poly football</span>
+      <button class="icon-btn" data-action="open-look" aria-label="Customise your character" title="Customise your character">${icon('shirt', 18)}</button>
       <button class="icon-btn" data-action="open-camera" data-from="top" aria-label="Camera settings" title="Camera settings">${icon('tv', 18)}</button>
       <button class="icon-btn" data-action="toggle-sound" aria-label="Toggle sound">${icon(snd ? 'sound' : 'mute', 18)}</button>
     </div>
@@ -219,6 +224,7 @@ function modalHtml() {
     case 'halftime': body = halftimeModalBody(app); break;
     case 'freeplay-result': body = freeplayResultBody(app, app.ui.freeplayResult); break;
     case 'camera': body = cameraModalBody(app, md); break;
+    case 'look': body = lookModalBody(app); break;
     default: body = '';
   }
   // The camera panel leaves the live pitch visible on the right so changes preview instantly.
@@ -244,12 +250,57 @@ function render() {
     if (!inMatch) window.scrollTo(0, 0);
     app._lastScreen = ui.screen;
   }
+  syncLookPreview();
 }
 
 function openModal(md) {
   app.ui.modal = md;
   const a = document.activeElement;
   if (a && a !== document.body) a.blur?.();
+}
+
+/** Keep the live 3D character preview in sync with the open customisation menu. */
+function syncLookPreview() {
+  const canvas = document.getElementById('look-canvas');
+  if (app.ui.modal?.type === 'look' && canvas) {
+    if (!app.lookPreview || app.lookPreview.canvas !== canvas) {
+      app.lookPreview?.dispose();
+      app.lookPreview = null;
+      try {
+        app.lookPreview = new PlayerPreview(canvas, {
+          kit: lookKit(app), number: lookNumber(app), look: normalizeLook(app.save.look),
+        });
+      } catch {
+        // No WebGL for the small preview: the menu still works without it.
+        app.lookPreview = null;
+      }
+    }
+  } else if (app.lookPreview) {
+    app.lookPreview.dispose();
+    app.lookPreview = null;
+  }
+}
+
+/** Push the saved character look to the stadium view (used at the next kickoff). */
+function applyUserLook() {
+  if (app.view?.setUserLook) app.view.setUserLook(app.save.look);
+}
+
+/** Update the open look menu in place, without a re-render, so the preview keeps spinning. */
+function refreshLook() {
+  const look = normalizeLook(app.save.look);
+  document.querySelectorAll('[data-action="look-set"]').forEach((btn) => {
+    const on = String(look[btn.dataset.key]) === String(btn.dataset.value);
+    btn.classList.toggle('selected', on);
+    btn.setAttribute('aria-pressed', String(on));
+  });
+  const num = lookNumber(app);
+  const numEl = document.querySelector('[data-look-num]');
+  if (numEl) numEl.textContent = String(num);
+  const tag = document.querySelector('.look-tag');
+  if (tag) tag.textContent = `#${num} · ${lookTeamName(app)}`;
+  applyUserLook();
+  if (app.lookPreview) app.lookPreview.update({ look, number: num, kit: lookKit(app) });
 }
 
 // ---------------------------------------------------------------------------
@@ -313,7 +364,9 @@ function leaveMatch(targetScreen) {
   app._lastScreen = null;
   resetInput();
   document.body.classList.remove('in-match');
-  $('hud-root')?.classList.add('hidden');
+  const hud = $('hud-root');
+  if (hud) hud.classList.add('hidden');
+  hud?.classList.remove('hud-celebrate', 'replaying');
 }
 
 function startFreeplay() {
@@ -977,6 +1030,56 @@ function handleAction(action, el, e) {
       break;
     }
 
+    // ---- Your player (character customisation) -----------------------------
+    case 'open-look':
+      openModal({ type: 'look' });
+      app.sfx.click();
+      render();
+      break;
+    case 'close-look':
+      app.ui.modal = null;
+      app.sfx.back();
+      render();
+      break;
+    case 'look-set': {
+      const key = el.dataset.key;
+      const look = normalizeLook(save.look);
+      if (!(key in look)) break;
+      if (key === 'style' || key === 'accessory') look[key] = el.dataset.value;
+      else look[key] = Number(el.dataset.value);
+      save.look = normalizeLook(look);
+      persist();
+      app.sfx.click();
+      refreshLook();
+      break;
+    }
+    case 'look-num': {
+      const look = normalizeLook(save.look);
+      const cur = look.number ?? lookNumber(app);
+      const step = Number(el.dataset.step) || 1;
+      look.number = Math.max(LOOK_NUMBER_MIN, Math.min(LOOK_NUMBER_MAX, cur + step));
+      save.look = normalizeLook(look);
+      if (save.career?.pro) { save.career.pro.number = look.number; save.career.pro.preferredNumber = look.number; }
+      persist();
+      app.sfx.click();
+      refreshLook();
+      break;
+    }
+    case 'look-reset': {
+      save.look = defaultLook();
+      // A career pro goes back to the club's automatic shirt number.
+      if (save.career?.pro) {
+        const auto = pickProNumber(save.career.pro.clubId, save.career.pro.position);
+        save.career.pro.number = auto;
+        save.career.pro.preferredNumber = auto;
+      }
+      persist();
+      applyUserLook();
+      app.sfx.click();
+      render();
+      break;
+    }
+
     // ---- Manager ----------------------------------------------------------
     case 'open-manager':
       if (!save.manager) break;
@@ -1113,6 +1216,8 @@ function handleAction(action, el, e) {
         nationId: NATIONS[d.nationId] ? d.nationId : 'england',
         seed: (Date.now() % 90000) + 23,
       });
+      // Your custom shirt number carries into a new career (auto number if unset).
+      if (save.look?.number != null) { st.pro.number = save.look.number; st.pro.preferredNumber = save.look.number; }
       save.career = st; save.lastMode = 'career'; ui.carReplace = false; persist();
       ui.screen = 'career'; ui.tab = 'overview'; ui.modal = null; app.sfx.confirm(); render();
       break;
@@ -1312,6 +1417,14 @@ function handleAction(action, el, e) {
       render();
       break;
     }
+    case 'skip-replay': {
+      const eng = app.match?.engine;
+      if (eng?.skipReplay?.()) {
+        resetInput();
+        app.sfx.click();
+      }
+      break;
+    }
     case 'quit-match':
       forfeitMatch();
       break;
@@ -1352,6 +1465,15 @@ document.addEventListener('click', (e) => {
   if (!el || el.disabled) return;
   app.sfx.unlock();
   handleAction(el.dataset.action, el, e);
+});
+
+// Tap or click the pitch to skip a goal replay.
+document.addEventListener('pointerdown', (e) => {
+  if (app.ui.screen !== 'match' || app.ui.modal) return;
+  const eng = app.match?.engine;
+  if (eng?.phase !== 'replay') return;
+  if (e.target.closest?.('[data-action], button')) return;
+  if (eng.skipReplay()) resetInput();
 });
 
 document.addEventListener('input', (e) => {
@@ -1470,6 +1592,7 @@ function init() {
   try {
     app.view = new MatchView($('stage-canvas'));
     app.view.setCameraSettings(cameraSettings());
+    app.view.setUserLook(app.save.look);
   } catch (err) {
     console.error('WebGL could not start:', err);
     app.view = null;

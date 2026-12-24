@@ -61,6 +61,12 @@ export function mountHud(app) {
     <div class="hud-banner" id="hud-banner"></div>
     <div class="hud-toast" id="hud-toast" aria-live="polite"></div>
 
+    <div class="hud-replay" id="hud-replay" aria-live="polite">
+      <span class="hr-tag"><i></i>REPLAY</span>
+      <span class="hr-info" id="hud-replay-info"></span>
+      <button class="hr-skip" data-action="skip-replay" aria-label="Skip replay">Skip ${icon('arrowRight', 12)}</button>
+    </div>
+
     <div class="hud-bottom">
       <div class="hud-player" id="hud-player">
         <div class="hp-top">
@@ -215,7 +221,7 @@ export function syncStatic(app) {
   // Player Career controls only the pro, so SWITCH has nothing to do.
   const hud = $('hud-root');
   hud?.classList.toggle('is-career', m.userControl === 'pro');
-  hud?.classList.remove('hud-celebrate');
+  hud?.classList.remove('hud-celebrate', 'replaying');
   if (refs.keys) refs.keys.innerHTML = keysHint(m);
   if (refs.knob) refs.knob.style.transform = 'translate(0px, 0px)';
   releaseTouchButtons();
@@ -238,11 +244,20 @@ export function updateHud(app, dt) {
   const minute = Math.max(1, eng.getMinute());
   setText(refs.clock, `${minute}'`);
   setText(refs.half, eng.phase === 'fulltime' ? 'Full-time' : eng.half === 1 ? '1st half' : '2nd half');
-  $('hud-root')?.classList.toggle('hud-celebrate', eng.phase === 'goal');
+  const hudRoot = $('hud-root');
+  const replaying = eng.phase === 'replay';
+  hudRoot?.classList.toggle('hud-celebrate', eng.phase === 'goal');
+  hudRoot?.classList.toggle('replaying', replaying);
+  if (replaying) {
+    const g = eng.lastGoal;
+    setText($('hud-replay-info'), g ? `${g.scorerName} · ${Math.max(1, g.minute)}'` : 'Goal');
+  }
 
   const p = eng.activePlayer();
   if (p) {
-    setText(refs.pnum, String(p.number));
+    // Your character wears your custom shirt number (see the character menu).
+    const customNum = (p.isPro || p.userStar) ? app.view?.userLook?.number : null;
+    setText(refs.pnum, String(customNum != null ? customNum : p.number));
     setText(refs.pname, p.name);
     const roleLong = ROLE_LONG[p.role] || p.role;
     const posLabel = p.isPro
@@ -523,6 +538,7 @@ export function pauseModalBody(app) {
         <div><kbd>THRU</kbd> <span>Through ball into space</span></div>
         ${touchShots}
         <div><kbd>SLIDE</kbd> <span>Slide tackle</span></div>
+        <div><kbd>TAP</kbd> <span>Skip a goal replay</span></div>
         ${m.userControl === 'pro' ? '' : '<div><kbd>SWITCH</kbd> <span>Change player</span></div>'}
       </div>`
     : `<div class="pc-grid">
@@ -532,6 +548,7 @@ export function pauseModalBody(app) {
         <div><kbd>V</kbd> / <kbd>Shift</kbd>+<kbd>Space</kbd> <span>Through ball</span></div>
         ${keyShots}
         <div><kbd>F</kbd> tap <span>Slide tackle</span></div>
+        <div><kbd>Space</kbd> / tap <span>Skip a goal replay</span></div>
         ${m.userControl === 'pro' ? '' : '<div><kbd>Q</kbd> <span>Switch player</span></div>'}
         <div><kbd>Esc</kbd> / <kbd>P</kbd> <span>Pause</span></div>
       </div>`;
