@@ -727,7 +727,7 @@ export default {
     const uz = gz / dGoal;
     p.vx = 0; p.vz = 0; p.sprinting = false;
     p.dirX = ux; p.dirZ = uz;
-    p.kickTimer = type === 'volley' ? 0.28 : 0.1;
+    p.kickTimer = type === 'volley' ? 0.28 : 0;
     p.headerTimer = type === 'header' ? 0.4 : 0;
     p.aerialCooldown = 0.8;
     p.controlUntil = 0;

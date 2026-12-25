@@ -476,19 +476,19 @@ function carDevelopment(app, state) {
     <div class="col-main">
       <section class="panel">
         <div class="panel-head"><h2>${icon('bolt', 18)} Attributes</h2><span class="panel-hint">${dev.skillPoints} attribute point${dev.skillPoints === 1 ? '' : 's'} · ${pro.ovr} OVR / ${pro.potential} POT</span></div>
-        <p class="dev-lead">Spend attribute points to raise attributes. A point raises overall only when it lands in a position's key attributes.${pro.role === 'GK' ? ' Goalkeeper attributes drive your keeper in Goalkeeper mode and Goalkeeper career.' : ' The Goalkeeper group shapes your keeper in Goalkeeper mode and Goalkeeper career.'}${atPotential ? ' You have hit your current potential — strong performances can raise it.' : ''}</p>
+        <p class="dev-lead">Spend attribute points to raise attributes. A point raises overall only when it lands in a position's key attributes.${pro.role === 'GK' ? ' Goalkeeper attributes drive your keeper in Goalkeeper mode and Goalkeeper career.' : ''}${atPotential ? ' You have hit your current potential — strong performances can raise it.' : ''}</p>
         <div class="attr-group">
           <div class="attr-group-title">Outfield</div>
           <div class="attr-upgrade-list">
             ${ATTRIBUTE_KEYS.map((k) => attrUpgradeRow(k)).join('')}
           </div>
         </div>
-        <div class="attr-group">
+        ${pro.role === 'GK' ? `<div class="attr-group">
           <div class="attr-group-title">Goalkeeper</div>
           <div class="attr-upgrade-list">
             ${GK_ATTRIBUTE_KEYS.map((k) => attrUpgradeRow(k)).join('')}
           </div>
-        </div>
+        </div>` : ''}
         <div class="record-row">
           <div><b>${dev.xp}</b><span>career XP</span></div>
           <div><b>${dev.styleXP}</b><span>style XP</span></div>

@@ -5,6 +5,8 @@
 
 import { CLUBS, CLUB_IDS, CLUB_LIST } from './clubs.js';
 
+export const GK_ATTRIBUTE_KEYS = ['gkDiving', 'gkHandling', 'gkReflexes', 'gkKicking', 'gkPositioning'];
+
 const ROLE_WEIGHTS = {
   // Goalkeeper overall is driven mostly by the five goalkeeper attributes.
   GK: {
@@ -20,7 +22,7 @@ export function computeOvr(attrs, role) {
   const weights = ROLE_WEIGHTS[role] ?? ROLE_WEIGHTS.MID;
   const src = attrs ?? {};
   // National and World Cup squads store only the six base attributes.
-  const a = role === 'GK' && ['gkDiving', 'gkHandling', 'gkReflexes', 'gkKicking', 'gkPositioning'].some((k) => typeof src[k] !== 'number')
+  const a = role === 'GK' && GK_ATTRIBUTE_KEYS.some((k) => typeof src[k] !== 'number')
     ? { ...src, ...deriveGkAttrs(src) }
     : src;
   let total = 0;
@@ -419,9 +421,5 @@ export const ATTRIBUTE_LABELS = {
 };
 
 export const ATTRIBUTE_KEYS = ['pace', 'shooting', 'passing', 'dribbling', 'defending', 'physical'];
-
-// Goalkeeper attribute category (used by the Goalkeeper attribute points group
-// and by keeper play in Goalkeeper mode and Goalkeeper career).
-export const GK_ATTRIBUTE_KEYS = ['gkDiving', 'gkHandling', 'gkReflexes', 'gkKicking', 'gkPositioning'];
 
 export const ALL_ATTRIBUTE_KEYS = [...ATTRIBUTE_KEYS, ...GK_ATTRIBUTE_KEYS];

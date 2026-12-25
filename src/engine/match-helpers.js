@@ -3,6 +3,7 @@
 // Team 0 always attacks +z; team 1 always attacks -z.
 
 import { PERSONALITIES } from '../data/traits.js';
+import { deriveGkAttrs, GK_ATTRIBUTE_KEYS } from '../data/players.js';
 
 export const FIELD = {
   halfW: 22,
@@ -54,25 +55,17 @@ export function staminaFactor(p) {
   return 0.82 + 0.18 * clamp(p.stamina / 100, 0, 1);
 }
 
-export const GK_ATTR_KEYS = ['gkDiving', 'gkHandling', 'gkReflexes', 'gkKicking', 'gkPositioning'];
+export const GK_ATTR_KEYS = GK_ATTRIBUTE_KEYS;
 
 /** Derive a goalkeeper attribute from the six base attributes when it is missing. */
 function deriveGkAttr(p, key) {
   const a = p?.attrs ?? {};
-  const def = a.defending ?? 70;
-  const phys = a.physical ?? 65;
-  const pass = a.passing ?? 65;
-  const pace = a.pace ?? 65;
-  let v;
-  switch (key) {
-    case 'gkDiving': v = def * 0.55 + phys * 0.25 + 18; break;
-    case 'gkHandling': v = def * 0.60 + phys * 0.15 + 20; break;
-    case 'gkReflexes': v = def * 0.55 + pace * 0.20 + 20; break;
-    case 'gkKicking': v = pass * 0.75 + phys * 0.20 + 5; break;
-    case 'gkPositioning': v = def * 0.50 + pass * 0.20 + phys * 0.10 + 12; break;
-    default: v = 70;
-  }
-  return clamp(Math.round(v), 25, 99);
+  return deriveGkAttrs({
+    defending: a.defending ?? 70,
+    physical: a.physical ?? 65,
+    passing: a.passing ?? 65,
+    pace: a.pace ?? 65,
+  })[key] ?? 70;
 }
 
 /** Goalkeeper attribute (gkDiving, gkHandling, gkReflexes, gkKicking, gkPositioning). */
