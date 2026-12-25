@@ -591,7 +591,7 @@ export default {
       || Math.hypot(b.vx, b.vz) < 11;
 
     const canUse = (p) => {
-      if (p.stunTimer > 0 || p.kickTimer > 0 || p.lungeTimer > 0) return false;
+      if (p.sentOff || p.stunTimer > 0 || p.kickTimer > 0 || p.lungeTimer > 0) return false;
       if (b.pickupLockId === p.id && this.time < b.pickupLockUntil) return false;
       const maxH = p.isGK ? 1.85 : 2.2;
       return b.y - FIELD.ballR <= maxH;

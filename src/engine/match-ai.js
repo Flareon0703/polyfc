@@ -512,7 +512,7 @@ export default {
     let bestScore = -Infinity;
     let bestLofted = false;
     for (const tm of t.players) {
-      if (tm === p || tm.isGK) continue;
+      if (tm === p || tm.isGK || tm.sentOff) continue;
       const dx0 = tm.x - p.x;
       const dz0 = tm.z - p.z;
       const d = Math.hypot(dx0, dz0);

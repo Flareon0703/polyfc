@@ -116,12 +116,6 @@ export const PLAYSTYLE_GROUPS = [
 
 export const PLAYSTYLE_LIST = PLAYSTYLE_GROUPS.flatMap((g) => g.items.map((it) => ({ ...it, group: g.id, groupName: g.name })));
 export const PLAYSTYLE_MAP = Object.fromEntries(PLAYSTYLE_LIST.map((it) => [it.id, it]));
-export const PLAYSTYLE_GROUP_COUNTS = Object.fromEntries(PLAYSTYLE_GROUPS.map((g) => [g.id, g.items.length]));
-
-export function defaultTraits() {
-  return { personality: null, playstyles: [] };
-}
-
 /** Clean saved or user-edited traits: valid ids only, no repeats, max TRAIT_SLOTS. */
 export function normalizeTraits(v) {
   const src = v && typeof v === 'object' ? v : {};
@@ -133,12 +127,4 @@ export function normalizeTraits(v) {
     }
   }
   return { personality, playstyles: out };
-}
-
-export function getPlaystyle(id) {
-  return PLAYSTYLE_MAP[id] ?? null;
-}
-
-export function personalityName(id) {
-  return PERSONALITIES[id]?.name ?? null;
 }

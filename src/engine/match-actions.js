@@ -83,6 +83,13 @@ export default {
       p.vx = 0; p.vz = 0; p.sprinting = false;
       return;
     }
+    // During a penalty the taker stays on the spot until the kick.
+    if (this.setPiece?.type === 'penalty' && this.setPiece.takerId === p.id) {
+      p.vx = 0; p.vz = 0; p.sprinting = false;
+      p.x += (0 - p.x) * 0.3;
+      p.z += (this.setPiece.spotZ - p.attackDir * 1.25 - p.z) * 0.3;
+      return;
+    }
     if (p.lungeTimer > 0) {
       const sp = baseSpeed(p) * 1.55 * staminaFactor(p) + 1.2;
       p.vx = p.lungeDirX * sp;
@@ -197,7 +204,9 @@ export default {
     }
     // Stay inside the penalty area: move along the line, come out for the ball, never past the box.
     const prog = (gk.z - ownGoalZ) * dir;
-    const clampedProg = clamp(prog, 0.55, FIELD.boxDepth + 1.4);
+    // On a pending penalty the keeper must stay near his line, like the taker on the spot.
+    const penLock = this.setPiece?.type === 'penalty';
+    const clampedProg = clamp(prog, 0.55, penLock ? 1.5 : FIELD.boxDepth + 1.4);
     if (clampedProg !== prog) gk.z = ownGoalZ + dir * clampedProg;
     gk.x = clamp(gk.x, -(FIELD.boxHalfW - 1.0), FIELD.boxHalfW - 1.0);
     // Do not hold the ball forever: distribute after a short pause.
@@ -259,7 +268,7 @@ export default {
     let best = null;
     let bestScore = -Infinity;
     for (const tm of p.team.players) {
-      if (tm === p || tm.isGK) continue;
+      if (tm === p || tm.isGK || tm.sentOff) continue;
       const dx = tm.x - p.x;
       const dz = tm.z - p.z;
       const d = Math.hypot(dx, dz);
@@ -292,7 +301,7 @@ export default {
     let best = null;
     let bestScore = -Infinity;
     for (const tm of p.team.players) {
-      if (tm === p || tm.isGK) continue;
+      if (tm === p || tm.isGK || tm.sentOff) continue;
       const dx = tm.x - p.x;
       const dz = tm.z - p.z;
       const d = Math.hypot(dx, dz);
@@ -948,7 +957,6 @@ export default {
     taker.controlUntil = this.time + 0.5;
     taker.decisionTimer = 0.3;
     this.setPiece = { type: 'penalty', team: attTeam, takerId: taker.id, until: this.time + 9, takeAt: this.time + 0.95, spotX: 0, spotZ };
-    this.penalty = { team: attTeam, takerId: taker.id };
     this.emit({ type: 'penalty', team: attTeam, takerId: taker.id, takerName: taker.name });
   },
 

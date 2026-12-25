@@ -7,10 +7,6 @@ export function hasPS(p, id) {
   return !!p?.playstyles?.includes(id);
 }
 
-function cap(v, lo, hi) {
-  return Math.max(lo, Math.min(hi, v));
-}
-
 // ---------------------------------------------------------------------------
 // Scoring
 // ---------------------------------------------------------------------------
@@ -225,10 +221,6 @@ export function gkHoldTimeMul(gk) {
   return hasPS(gk, 'farthrow') ? 0.55 : 1;
 }
 
-export function gkPassSpeedMul(gk) {
-  return hasPS(gk, 'farthrow') ? 1.08 : 1;
-}
-
 // ---------------------------------------------------------------------------
 // Personality helpers
 // ---------------------------------------------------------------------------
@@ -240,5 +232,3 @@ export function goalRatingWeight(p) {
 export function assistRatingWeight(p) {
   return p?.personality === 'heartbeat' ? 0.95 : 0.65;
 }
-
-export { cap };

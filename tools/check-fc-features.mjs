@@ -448,6 +448,76 @@ check('preset competitive', comp.preset.id === 'competitive' && comp.preset.pass
   eng3.resetKickoff(0, true);
   check('kickoff leaves the sent-off player out', fu3.sentOff && (fu3.x === fu3.sentOffX && fu3.z === fu3.sentOffZ));
 
+  // A sent-off player is off for good: never the kickoff taker, never a pass option, never picks up a loose ball.
+  const eng5 = makeEngine();
+  eng5.phase = 'play';
+  const fu5 = eng5.teams[0].outfield.find((p) => p.role === 'FWD' && p.slot === 0);
+  const v5 = eng5.teams[1].outfield[0];
+  eng5.rng = () => 0.15;
+  eng5.commitFoul(fu5, v5, 'tackle');
+  fu5.x = 0; fu5.z = -10; v5.x = 0; v5.z = -8;
+  eng5.rng = () => 0.15;
+  const ev5 = eng5.commitFoul(fu5, v5, 'tackle');
+  eng5.drainEvents();
+  eng5.resetKickoff(0, true);
+  const koOwner = eng5.ball.owner;
+  check('a sent-off kickoff taker is skipped', !!ev5?.sentOff && fu5.sentOff && koOwner && !koOwner.sentOff && koOwner.id !== fu5.id
+    && eng5.activeId !== fu5.id, `owner=${koOwner?.name}`);
+  const owner5 = eng5.teams[0].outfield.find((p) => p.role === 'MID') ?? eng5.teams[0].outfield[0];
+  owner5.x = 0; owner5.z = 0; fu5.x = 0; fu5.z = 6;
+  for (const p of eng5.players) if (p !== owner5 && p !== fu5 && !p.isGK) { p.x = p.teamIndex === 0 ? -20 : 20; p.z = -10; }
+  let ghostPass = false;
+  for (let a = 0; a < 16; a++) {
+    const ang = (a / 16) * Math.PI * 2;
+    const dir = { mx: Math.sin(ang), mz: Math.cos(ang) };
+    if (eng5.pickUserPassTarget(owner5, dir) === fu5 || eng5.pickThroughTarget(owner5, dir) === fu5) ghostPass = true;
+  }
+  check('passes never pick a sent-off team-mate', !ghostPass);
+  eng5.placeBall(0, 6);
+  const b5 = eng5.ball;
+  b5.owner = null; b5.inPass = false; b5.isShot = false; b5.vx = 0; b5.vy = 0; b5.vz = 0; b5.y = 0.22; b5.pickupLockUntil = 0;
+  for (const p of eng5.players) if (!p.isGK && !p.sentOff) { p.x = p.teamIndex === 0 ? -22 : 22; p.z = -20; p.stunTimer = 0; p.kickTimer = 0; p.lungeTimer = 0; }
+  eng5.tryPickups(1 / 60);
+  check('a sent-off player never picks up a loose ball', b5.owner !== fu5, `owner=${b5.owner?.name ?? 'none'}`);
+
+  // The user's penalty taker stays on the spot until the kick.
+  const eng6 = makeEngine();
+  eng6.phase = 'play';
+  const fouler6 = eng6.teams[1].outfield[0];
+  const vic6 = eng6.teams[0].outfield.find((p) => p.role === 'FWD');
+  eng6.teams[1].outfield.forEach((q) => { if (q !== fouler6) { q.x = 14; q.z = 4; } });
+  fouler6.x = 0; fouler6.z = 28; vic6.x = 0; vic6.z = 29.5;
+  eng6.rng = () => 0.5;
+  const ev6 = eng6.commitFoul(fouler6, vic6, 'tackle');
+  eng6.drainEvents();
+  const taker6 = eng6.ball.owner;
+  const spot6 = eng6.setPiece?.spotZ ?? 0;
+  const idle = { mx: 0, mz: 1, pass: false, through: false, shootHeld: false, shootDown: false, shootUp: false, switchPlayer: false, sprint: true };
+  let maxDrift = 0;
+  for (let i = 0; i < 24 && eng6.setPiece?.type === 'penalty'; i++) {
+    eng6.step(1 / 60, idle);
+    maxDrift = Math.max(maxDrift, Math.abs(taker6.z - (spot6 - 1.25)), Math.abs(taker6.x));
+  }
+  check('the user penalty taker cannot walk in off the spot', ev6?.penalty === true && eng6.setPiece?.type === 'penalty' && taker6 === eng6.activePlayer()
+    && maxDrift < 0.05, `drift=${maxDrift.toFixed(3)} taker=${taker6?.name}`);
+
+  // In Goalkeeper mode the user keeper must stay near his line while a penalty is pending.
+  const gkEng = new MatchEngine({ userTeam: team('liverpool'), oppTeam: team('man-utd'), minutes: 4, difficultyId: 'pro', difficulty: DIFFICULTIES.pro, preset: 'competitive', userControl: 'gk', userIsHome: true, seed: 21 });
+  gkEng.phase = 'play';
+  const gkP = gkEng.teams[0].gk;
+  const gkFouler = gkEng.teams[0].outfield.find((p) => p.role === 'DEF');
+  const gkVictim = gkEng.teams[1].outfield.find((p) => p.role === 'FWD');
+  gkFouler.x = 0; gkFouler.z = -22; gkVictim.x = 0; gkVictim.z = -24;
+  gkEng.rng = () => 0.5;
+  const gkEv = gkEng.commitFoul(gkFouler, gkVictim, 'tackle');
+  let maxProg = 0;
+  for (let i = 0; i < 20 && gkEng.setPiece?.type === 'penalty'; i++) {
+    gkEng.step(1 / 60, { ...idle, mz: -1, mzWorld: -1 });
+    maxProg = Math.max(maxProg, (gkP.z - 32) * 1);
+  }
+  check('the user keeper cannot rush an AI penalty', gkEv?.penalty === true && gkEng.setPiece?.type === 'penalty' && gkP.z < -32 + 1.7,
+    `keeper z=${gkP.z.toFixed(2)} prog=${maxProg.toFixed(2)}`);
+
   // Foul in the box = penalty. The AI taker strikes it after the referee's wait.
   const eng4 = makeEngine();
   eng4.phase = 'play';

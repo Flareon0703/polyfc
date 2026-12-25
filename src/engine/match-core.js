@@ -59,7 +59,6 @@ export class MatchCore {
     this.callCooldown = 0;
     this.forcePass = null;
     this.setPiece = null;
-    this.penalty = null;
     this.cards = [];
     this.foulCooldown = 0;
     this.blockSeq = null;
@@ -174,12 +173,12 @@ export class MatchCore {
     const outfield = t.outfield;
     const b = this.ball;
     let next = null;
-    if (b.owner && b.owner.teamIndex === 0 && b.owner.role !== 'GK') {
+    if (b.owner && b.owner.teamIndex === 0 && b.owner.role !== 'GK' && !b.owner.sentOff) {
       next = b.owner;
       this.manualSwitchTimer = 0;
     } else if (b.inPass && b.passTeam === 0 && b.passTargetId) {
       const tgt = this.playersById[b.passTargetId];
-      if (tgt && tgt.teamIndex === 0) { next = tgt.role === 'GK' ? null : tgt; this.manualSwitchTimer = 0; }
+      if (tgt && tgt.teamIndex === 0 && !tgt.sentOff) { next = tgt.role === 'GK' ? null : tgt; this.manualSwitchTimer = 0; }
     }
     if (!next) {
       let nearest = null;
@@ -296,7 +295,6 @@ export class MatchCore {
     this.replayAcc = 0;
     this.lastReplay = null;
     this.replayTimer = 0;
-    this.penalty = null;
     this.lastCompletedPass = null;
     this.callCooldown = 0;
     this.manualSwitchTimer = 0;
@@ -331,7 +329,7 @@ export class MatchCore {
     }
 
     const kickTeam = this.teams[teamIndex];
-    const kicker = kickTeam.players.find((p) => p.role === 'FWD' && p.slot === 0) ?? kickTeam.outfield[0];
+    const kicker = kickTeam.players.find((p) => p.role === 'FWD' && p.slot === 0 && !p.sentOff) ?? kickTeam.outfield[0];
     if (kicker) {
       kicker.x = 0;
       kicker.z = -0.95 * kickTeam.attackDir;
