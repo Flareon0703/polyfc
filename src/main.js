@@ -12,7 +12,8 @@ import { DIFFICULTIES, ORIGINS, POSITIONS } from './data/origins.js';
 import { GAMEPLAY_PRESETS, getPreset, SHOT_TYPES, SHOT_TYPE_ORDER } from './data/gameplay.js';
 import { CAMERA_TYPES, normalizeCameraSettings } from './data/cameras.js';
 import { normalizeLook, defaultLook, LOOK_NUMBER_MIN, LOOK_NUMBER_MAX } from './data/look.js';
-import { buildClubLineup, pickProNumber } from './engine/lineup.js';
+import { normalizeTraits, TRAIT_SLOTS } from './data/traits.js';
+import { buildClubLineup, pickProNumber, boostLineup } from './engine/lineup.js';
 import {
   createManagerState, getManagerArchetype, getManagerMatchSetup, simulateManagerMatch, finalizeManagerRound,
   startNextManagerSeason, setManagerStyle, getStyleFamiliarityLabel,
@@ -27,7 +28,7 @@ import {
 import {
   createWorldCupState, getWorldCupMatchSetup, simulateWorldCupMatch, finalizeWorldCupRound, upgradeSquadAttribute,
 } from './engine/worldcup.js';
-import { homeScreen, freeplaySetupScreen, freeplayState } from './ui/home.js';
+import { homeScreen, freeplaySetupScreen, freeplayState, gkSetupScreen, gkState } from './ui/home.js';
 import {
   managerSetupScreen, managerHub, managerReviewBody, managerSeasonBody, managerPlayerModal,
 } from './ui/manager.js';
@@ -40,9 +41,9 @@ import {
 } from './ui/worldcup.js';
 import {
   mountHud, syncStatic, updateHud, addCommentary, showBanner, showGoalCard, showHudToast, releaseTouchButtons,
-  refreshHudSound, pauseModalBody, halftimeModalBody, cameraModalBody, freeplayResultBody,
+  refreshHudSound, pauseModalBody, halftimeModalBody, cameraModalBody, freeplayResultBody, showCardBanner,
 } from './ui/match-hud.js';
-import { lookModalBody, lookKit, lookNumber, lookTeamName } from './ui/look.js';
+import { lookModalBody, lookKit, lookNumber, lookTeamName, renderTraitsPanel } from './ui/look.js';
 import { icon, esc, stylePill } from './ui/parts.js';
 
 const $ = (id) => document.getElementById(id);
@@ -55,6 +56,7 @@ const app = {
     screen: 'home',
     tab: 'overview',
     modal: null,
+    lookTab: 'look',
     mgrDraft: { name: '', archetypeId: 'motivator', clubId: 'liverpool' },
     mgrReplace: false,
     careerDraft: { name: '', position: 'ST', originId: 'dockyard', styleId: ORIGINS.dockyard.recommendedStyle, clubId: 'liverpool', nationId: 'england' },
@@ -66,6 +68,7 @@ const app = {
   input: { passEdge: false, switchEdge: false, throughEdge: false, shootHeld: false, shootDownEdge: false, shootUpEdge: false, shotType: 'normal', shotKey: null },
   keys: new Set(),
   touch: { active: false, id: null, sx: 0, sy: 0 },
+  touch2: { active: false, id: null, sx: 0, sy: 0 },
   hudRefs: null,
   lookPreview: null,
   _lastScreen: null,
@@ -104,9 +107,12 @@ function resetInput() {
   app.input.shotType = 'normal';
   app.input.shotKey = null;
   if (app.touch) { app.touch.active = false; app.touch.sx = 0; app.touch.sy = 0; }
+  if (app.touch2) { app.touch2.active = false; app.touch2.sx = 0; app.touch2.sy = 0; }
   // Also release any visual state left by touch controls (stick offset, held buttons).
   const knob = document.getElementById('touch-knob');
   if (knob) knob.style.transform = 'translate(0px, 0px)';
+  const gkKnob = document.getElementById('gk-knob');
+  if (gkKnob) gkKnob.style.transform = 'translate(0px, 0px)';
   releaseTouchButtons();
 }
 
@@ -136,6 +142,7 @@ function showcaseClub() {
   const s = app.save;
   switch (ui.screen) {
     case 'freeplay-setup': return freeplayState(app).clubId;
+    case 'gk-setup': return gkState(app).clubId;
     case 'manager-setup': return ui.mgrDraft.clubId;
     case 'manager': return s.manager?.clubId ?? 'man-utd';
     case 'career-setup': return ui.careerDraft.clubId;
@@ -166,6 +173,7 @@ function screenHtml() {
   const ui = app.ui;
   switch (ui.screen) {
     case 'freeplay-setup': return freeplaySetupScreen(app);
+    case 'gk-setup': return gkSetupScreen(app);
     case 'manager-setup': return managerSetupScreen(app);
     case 'manager': return app.save.manager ? managerHub(app) : homeScreen(app);
     case 'career-setup': return careerSetupScreen(app);
@@ -369,6 +377,23 @@ function leaveMatch(targetScreen) {
   hud?.classList.remove('hud-celebrate', 'replaying');
 }
 
+// ---------------------------------------------------------------------------
+// Your character's Personality and PlayStyles (one character per match)
+// ---------------------------------------------------------------------------
+
+const starIndex = (l) => l.findIndex((p) => p.role === 'FWD' && p.slot === 0);
+const gkIndex = (l) => l.findIndex((p) => p.role === 'GK');
+const proIndex = (l) => l.findIndex((p) => p.isPro);
+
+/** Put the saved Personality and PlayStyles on exactly one player of a lineup. */
+function attachTraits(lineup, pick) {
+  const t = normalizeTraits(app.save.traits);
+  const i = pick(lineup);
+  if (i < 0) return lineup;
+  lineup[i] = { ...lineup[i], personality: t.personality, playstyles: t.playstyles.slice() };
+  return lineup;
+}
+
 function startFreeplay() {
   const fp = freeplayState(app);
   app.save.freeplay = {
@@ -385,7 +410,7 @@ function startFreeplay() {
   persist();
   launchMatch({
     mode: 'freeplay',
-    userTeam: baseTeam(fp.clubId, fp.styleId, buildClubLineup(fp.clubId, { styleId: fp.styleId })),
+    userTeam: baseTeam(fp.clubId, fp.styleId, attachTraits(buildClubLineup(fp.clubId, { styleId: fp.styleId }), starIndex)),
     oppTeam: baseTeam(fp.oppId, opp.playstyle, buildClubLineup(fp.oppId, { styleId: opp.playstyle })),
     minutes: fp.minutes,
     difficultyId: fp.difficultyId,
@@ -407,7 +432,7 @@ function startManagerLive() {
   const info = setup.info;
   launchMatch({
     mode: 'manager',
-    userTeam: baseTeam(st.clubId, st.styleId, setup.userLineup),
+    userTeam: baseTeam(st.clubId, st.styleId, attachTraits(setup.userLineup, starIndex)),
     oppTeam: baseTeam(info.oppId, info.opp.playstyle, setup.oppLineup),
     minutes: app.save.settings.matchMinutes ?? 4,
     difficultyId: 'pro',
@@ -427,18 +452,27 @@ function startCareerLive() {
   const setup = getCareerMatchSetup(st);
   if (!setup) return;
   const info = setup.info;
+  // Goalkeeper career: you play in goal, and live matches are the only mode
+  // where the opponents are much stronger than your team (sims stay normal).
+  const gkCareer = st.pro.role === 'GK';
+  let oppLineup = setup.oppLineup;
+  let difficultyId = 'pro';
+  if (gkCareer) {
+    oppLineup = boostLineup(oppLineup, 8);
+    difficultyId = 'legend';
+  }
   launchMatch({
     mode: 'career',
-    userTeam: baseTeam(st.pro.clubId, st.pro.styleId, setup.userLineup),
-    oppTeam: baseTeam(info.oppId, info.opp.playstyle, setup.oppLineup),
+    userTeam: baseTeam(st.pro.clubId, st.pro.styleId, attachTraits(setup.userLineup, proIndex)),
+    oppTeam: baseTeam(info.oppId, info.opp.playstyle, oppLineup),
     minutes: app.save.settings.matchMinutes ?? 4,
-    difficultyId: 'pro',
+    difficultyId,
     preset: 'authentic',
-    userControl: 'pro',
+    userControl: gkCareer ? 'gk' : 'pro',
     userIsHome: info.isHome,
     rivalryName: info.rivalry?.name ?? null,
     seed: ((st.seed * 17 + st.season * 131 + st.round * 29 + st.pro.clubId.length * 5) >>> 0),
-    label: `Player Career · Matchday ${st.round} · ${info.label} · Authentic`,
+    label: `Player Career · Matchday ${st.round} · ${info.label} · ${gkCareer ? 'Goalkeeper · ' : ''}Authentic`,
     meta: { fixtureId: info.fixture.id },
     proPosLabel: st.pro.posLabel ?? POSITIONS[st.pro.position]?.label ?? st.pro.role,
   });
@@ -452,12 +486,12 @@ function startNationalLive() {
   const t = setup.tournament;
   launchMatch({
     mode: 'national',
-    userTeam: baseNationTeam(t.nationId, setup.userLineup),
+    userTeam: baseNationTeam(t.nationId, attachTraits(setup.userLineup, (l) => l.findIndex((p) => p.isPro))),
     oppTeam: baseNationTeam(info.oppId, setup.oppLineup),
     minutes: app.save.settings.matchMinutes ?? 4,
     difficultyId: 'pro',
     preset: 'authentic',
-    userControl: 'pro',
+    userControl: st.pro.role === 'GK' ? 'gk' : 'pro',
     userIsHome: info.isHome,
     rivalryName: null,
     seed: ((st.seed * 23 + t.year * 7 + t.record.played * 101 + 19) >>> 0),
@@ -475,7 +509,7 @@ function startWorldCupLive() {
   const info = setup.info;
   launchMatch({
     mode: 'worldcup',
-    userTeam: baseNationTeam(st.nationId, setup.userLineup),
+    userTeam: baseNationTeam(st.nationId, attachTraits(setup.userLineup, starIndex)),
     oppTeam: baseNationTeam(info.oppId, setup.oppLineup),
     minutes: app.save.settings.matchMinutes ?? 4,
     difficultyId: 'pro',
@@ -486,6 +520,32 @@ function startWorldCupLive() {
     seed: ((st.seed * 13 + st.record.played * 97 + 11) >>> 0),
     label: `World Cup · ${info.roundLabel} · ${info.label} · Authentic`,
     meta: { fixtureId: info.fixture.id, worldcup: true },
+  });
+}
+
+/** Standalone Goalkeeper mode: you are your club's keeper, with the save stick and keeper camera. */
+function startGkMatch() {
+  const gk = gkState(app);
+  app.save.gk = { clubId: gk.clubId, oppId: gk.oppId, minutes: gk.minutes, difficultyId: gk.difficultyId };
+  app.save.lastMode = 'gk';
+  persist();
+  const club = CLUBS[gk.clubId];
+  const opp = CLUBS[gk.oppId];
+  const diff = DIFFICULTIES[gk.difficultyId] ?? DIFFICULTIES.pro;
+  const riv = getRivalryBetween(gk.clubId, gk.oppId);
+  launchMatch({
+    mode: 'gk',
+    userTeam: baseTeam(gk.clubId, club.playstyle, attachTraits(buildClubLineup(gk.clubId, { styleId: club.playstyle }), gkIndex)),
+    oppTeam: baseTeam(gk.oppId, opp.playstyle, buildClubLineup(gk.oppId, { styleId: opp.playstyle })),
+    minutes: gk.minutes,
+    difficultyId: gk.difficultyId,
+    preset: 'competitive',
+    userControl: 'gk',
+    userIsHome: true,
+    rivalryName: riv?.name ?? null,
+    seed: (Math.floor(Math.random() * 80000) + 911) >>> 0,
+    label: `Goalkeeper · ${club.shortName} vs ${opp.shortName} · ${diff.name}`,
+    meta: { gk: true },
   });
 }
 
@@ -595,7 +655,14 @@ function finalizeLive() {
     userClubName: userClub.name,
     minutes: m.minutes,
     rivalry: riv ? { name: riv.name, tagline: riv.tagline, color: riv.color } : null,
-    stats: { ...base.stats, saves: [s.saves?.[0] ?? 0, s.saves?.[1] ?? 0] },
+    mode: m.mode,
+    stats: {
+      ...base.stats,
+      saves: [s.saves?.[0] ?? 0, s.saves?.[1] ?? 0],
+      fouls: [s.fouls?.[0] ?? 0, s.fouls?.[1] ?? 0],
+      yellow: [s.yellow?.[0] ?? 0, s.yellow?.[1] ?? 0],
+      red: [s.red?.[0] ?? 0, s.red?.[1] ?? 0],
+    },
     motm: motmP ? {
       name: motmP.name, rating: motmP.rating,
       teamName: (motmP.teamIndex === 0 ? userClub : oppClub).shortName,
@@ -650,6 +717,10 @@ function forfeitMatch() {
     app.ui.tab = 'overview';
     if (rev) openModal({ type: 'worldcup-review', review: rev });
     app.sfx.whistle(true);
+    render();
+  } else if (m.mode === 'gk') {
+    leaveMatch('gk-setup');
+    app.sfx.back();
     render();
   } else {
     leaveMatch('freeplay-setup');
@@ -771,6 +842,39 @@ function processEvents(evs) {
         say(ev.team === 0 ? `Corner to ${userS}. Aim with the stick and press PASS to cross.` : `Corner to ${oppS}.`, 'info', 1500);
         break;
       }
+      case 'foul': {
+        // Referee: banner + commentary; the restart events follow right after.
+        const teamName = ev.team === 0 ? userS : oppS;
+        showCardBanner(app, ev, ev.card ? 2300 : 1700);
+        app.input.shootHeld = false;
+        releaseTouchButtons();
+        if (ev.card === 'red' || ev.card === 'second-yellow') {
+          addCommentary(app, `${ev.minute}' RED CARD! ${ev.playerName} (${teamName}) is sent off.`, ev.team === 1 ? 'good' : 'warn');
+        } else if (ev.card === 'yellow') {
+          addCommentary(app, `${ev.minute}' Yellow card for ${ev.playerName} (${teamName}).`, 'info');
+        } else {
+          addCommentary(app, `${ev.minute}' Foul by ${ev.playerName} (${teamName}) on ${ev.victimName}. ${ev.penalty ? 'Penalty!' : 'Free kick.'}`, ev.team === 1 ? 'good' : 'warn');
+        }
+        snd('whistle', 0.4);
+        app.sfx.crowd?.(ev.card === 'yellow' ? 'ooh' : 'groan');
+        m.lastCmAt = now;
+        break;
+      }
+      case 'penalty': {
+        say(`Penalty to ${ev.team === 0 ? userS : oppS}! ${ev.takerName} will take it.`, 'chance', 0, true);
+        m.lastCmAt = now;
+        if (app.match?.engine?.activePlayer) {
+          const taker = app.match.engine.activePlayer();
+          if (taker && taker.userChar) say('Take your penalty: hold SHOOT, release to score.', 'info', 0, true);
+        }
+        break;
+      }
+      case 'block': {
+        const p = eng.playersById[ev.playerId];
+        if (ev.team === 0) say(`Blocked by ${p?.name ?? userS}!`, 'good', 900);
+        else say(`Shot blocked by ${oppS}.`, 'warn', 1100);
+        break;
+      }
       case 'steal': {
         const p = eng.playersById[ev.playerId];
         if (ev.team === 0) {
@@ -818,27 +922,58 @@ function processEvents(evs) {
 function buildInput() {
   const k = app.keys;
   const inp = app.input;
+  const gkMode = app.match?.engine?.userControl === 'gk';
   // Screen-relative intent: sx = right, sy = up.
   let sx = 0;
   let sy = 0;
-  if (k.has('KeyD') || k.has('ArrowRight')) sx += 1;
-  if (k.has('KeyA') || k.has('ArrowLeft')) sx -= 1;
-  if (k.has('KeyW') || k.has('ArrowUp')) sy += 1;
-  if (k.has('KeyS') || k.has('ArrowDown')) sy -= 1;
+  if (gkMode) {
+    // Goalkeeper mode: WASD moves the keeper. Arrow keys dive, with the right stick.
+    if (k.has('KeyD')) sx += 1;
+    if (k.has('KeyA')) sx -= 1;
+    if (k.has('KeyW')) sy += 1;
+    if (k.has('KeyS')) sy -= 1;
+  } else {
+    if (k.has('KeyD') || k.has('ArrowRight')) sx += 1;
+    if (k.has('KeyA') || k.has('ArrowLeft')) sx -= 1;
+    if (k.has('KeyW') || k.has('ArrowUp')) sy += 1;
+    if (k.has('KeyS') || k.has('ArrowDown')) sy -= 1;
+  }
   let sprint = k.has('ShiftLeft') || k.has('ShiftRight');
   if (app.touch?.active) {
     sx = app.touch.sx;
     sy = app.touch.sy;
-    if (Math.hypot(sx, sy) > 0.94) sprint = true;
+    if (!gkMode && Math.hypot(sx, sy) > 0.94) sprint = true;
   }
   const len = Math.hypot(sx, sy);
   if (len > 1) { sx /= len; sy /= len; }
   // The view maps screen directions to the pitch so the controls match the
   // chosen camera: side-on cameras keep right = +z and up = +x; End to End
-  // turns the controls with the camera (up = +z, right = -x).
+  // turns the controls with the camera (up = +z, right = -x), and so does
+  // the Goalkeeper camera behind your goal.
   const axes = app.view ? app.view.inputToWorld(sx, sy) : { mx: sy, mz: sx };
   const mx = axes.mx;
   const mz = axes.mz;
+  // Goalkeeper mode: the right stick (or the arrow keys) sets the save direction.
+  // Up on the stick = high, down = low; left and right pick the side.
+  let dive = null;
+  if (gkMode) {
+    let dx = 0;
+    let dy = 0;
+    if (k.has('ArrowRight')) dx += 1;
+    if (k.has('ArrowLeft')) dx -= 1;
+    if (k.has('ArrowUp')) dy += 1;
+    if (k.has('ArrowDown')) dy -= 1;
+    if (app.touch2?.active && (app.touch2.sx || app.touch2.sy)) { dx = app.touch2.sx; dy = app.touch2.sy; }
+    const dl = Math.hypot(dx, dy);
+    if (dl > 0.01) {
+      const nx = dx / dl;
+      const ny = dy / dl;
+      const daxes = app.view ? app.view.inputToWorld(nx, ny) : { mx: ny, mz: nx };
+      dive = { x: nx, y: Math.max(0, ny), wx: daxes.mx, wz: daxes.mz, mag: Math.min(1, dl) };
+    } else {
+      dive = { x: 0, y: 0, wx: 0, wz: 0, mag: 0 };
+    }
+  }
   return {
     mx, mz, sprint,
     pass: inp.passEdge,
@@ -848,6 +983,7 @@ function buildInput() {
     shootDown: inp.shootDownEdge,
     shootUp: inp.shootUpEdge,
     shotType: inp.shotType,
+    dive,
   };
 }
 
@@ -1035,6 +1171,39 @@ function handleAction(action, el, e) {
       openModal({ type: 'look' });
       app.sfx.click();
       render();
+      break;
+    case 'look-tab':
+      ui.lookTab = el.dataset.tab === 'traits' ? 'traits' : 'look';
+      app.sfx.click();
+      render();
+      break;
+    case 'trait-persona': {
+      const tr = normalizeTraits(save.traits);
+      const id = el.dataset.id;
+      tr.personality = tr.personality === id ? null : id;
+      save.traits = tr;
+      persist();
+      app.sfx.click();
+      renderTraitsPanel(app);
+      break;
+    }
+    case 'trait-ps': {
+      const tr = normalizeTraits(save.traits);
+      const id = el.dataset.id;
+      const at = tr.playstyles.indexOf(id);
+      if (at >= 0) tr.playstyles.splice(at, 1);
+      else if (tr.playstyles.length < TRAIT_SLOTS) tr.playstyles.push(id);
+      save.traits = normalizeTraits(tr);
+      persist();
+      app.sfx.click();
+      renderTraitsPanel(app);
+      break;
+    }
+    case 'trait-reset':
+      save.traits = normalizeTraits();
+      persist();
+      app.sfx.click();
+      renderTraitsPanel(app);
       break;
     case 'close-look':
       app.ui.modal = null;
@@ -1349,6 +1518,44 @@ function handleAction(action, el, e) {
       ui.screen = 'worldcup-setup'; ui.modal = null; app.sfx.click(); render();
       break;
 
+    // ---- Goalkeeper mode --------------------------------------------------
+    case 'go-gk':
+      ui.screen = 'gk-setup'; ui.modal = null; app.sfx.click(); render();
+      break;
+    case 'gk-club': {
+      const g = gkState(app);
+      const id = el.dataset.club;
+      if (!CLUBS[id]) break;
+      if (id === g.oppId) g.oppId = g.clubId;
+      g.clubId = id;
+      save.gk = { ...save.gk, ...g };
+      persist(); app.sfx.click(); render();
+      break;
+    }
+    case 'gk-opp': {
+      const g = gkState(app);
+      const id = el.dataset.club;
+      if (!CLUBS[id]) break;
+      if (id === g.clubId) g.clubId = g.oppId;
+      g.oppId = id;
+      save.gk = { ...save.gk, ...g };
+      persist(); app.sfx.click(); render();
+      break;
+    }
+    case 'gk-diff': {
+      const id = el.dataset.value;
+      if (DIFFICULTIES[id]) { save.gk = { ...gkState(app), difficultyId: id }; persist(); app.sfx.click(); render(); }
+      break;
+    }
+    case 'gk-min': {
+      const v = Number(el.dataset.value);
+      if ([2, 3, 4, 6].includes(v)) { save.gk = { ...gkState(app), minutes: v }; persist(); app.sfx.click(); render(); }
+      break;
+    }
+    case 'gk-start':
+      app.sfx.confirm(); startGkMatch();
+      break;
+
     // ---- Freeplay ---------------------------------------------------------
     case 'go-freeplay':
       ui.screen = 'freeplay-setup'; ui.modal = null; app.sfx.click(); render();
@@ -1398,13 +1605,18 @@ function handleAction(action, el, e) {
     case 'start-freeplay':
       app.sfx.confirm(); startFreeplay();
       break;
-    case 'fp-rematch':
+    case 'fp-rematch': {
       if (app.match) break;
-      ui.modal = null; app.sfx.confirm(); startFreeplay();
+      const wasGk = app.ui.freeplayResult?.mode === 'gk' || save.lastMode === 'gk';
+      ui.modal = null; app.sfx.confirm();
+      if (wasGk) startGkMatch(); else startFreeplay();
       break;
-    case 'fp-change':
-      ui.modal = null; ui.screen = 'freeplay-setup'; app.sfx.back(); render();
+    }
+    case 'fp-change': {
+      const wasGk = app.ui.freeplayResult?.mode === 'gk' || save.lastMode === 'gk';
+      ui.modal = null; ui.screen = wasGk ? 'gk-setup' : 'freeplay-setup'; app.sfx.back(); render();
       break;
+    }
 
     // ---- In-match / post-match --------------------------------------------
     case 'start-second-half': {

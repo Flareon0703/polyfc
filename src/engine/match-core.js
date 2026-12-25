@@ -7,6 +7,7 @@ import { getPreset } from '../data/gameplay.js';
 import {
   FIELD, BASE_X, clamp, dist2, normalizeInput, makeRuntimePlayer, makeTeamStats, round1,
 } from './match-helpers.js';
+import { staminaDrainMul, goalRatingWeight, assistRatingWeight } from './trait-effects.js';
 
 const KICKOFF_PROGRESS = { GK: 0.03, DEF: 0.27, MID: 0.42, FWD: 0.455 };
 // Goal replay: a rolling ~4 s snapshot buffer sampled at 30 Hz, trimmed to the
@@ -58,6 +59,11 @@ export class MatchCore {
     this.callCooldown = 0;
     this.forcePass = null;
     this.setPiece = null;
+    this.penalty = null;
+    this.cards = [];
+    this.foulCooldown = 0;
+    this.blockSeq = null;
+    this.lastSentOff = null;
     this.lastCompletedPass = null;
     this.teamInPossession = null;
     this.onTargetSeq = null;
@@ -98,6 +104,22 @@ export class MatchCore {
     this.playersById = Object.fromEntries(this.players.map((p) => [p.id, p]));
     this.proPlayer = this.players.find((p) => p.teamIndex === 0 && p.isPro) ?? null;
     if (this.userControl === 'pro' && !this.proPlayer) this.userControl = 'team';
+    if (this.userControl === 'gk' && !this.teams[0].gk) this.userControl = 'team';
+    // Goalkeeper mode: the user's keeper is your character, not the first forward.
+    if (this.userControl === 'gk') {
+      for (const p of this.teams[0].players) p.userStar = false;
+      if (this.teams[0].gk) this.teams[0].gk.userKeeper = true;
+    }
+    // Exactly one "your character" per match: the career pro, the keeper in
+    // Goalkeeper mode, or the first forward in the other live modes.
+    for (const p of this.players) p.userChar = !!(p.isPro || p.userKeeper || (p.userStar && !this.proPlayer));
+    // A Heartbeat character lifts every team-mate on his team.
+    if (this.teams[0].players.some((p) => p.userChar && p.personality === 'heartbeat')) {
+      for (const p of this.teams[0].outfield) {
+        if (p.userChar) continue;
+        for (const k of Object.keys(p.attrs)) p.attrs[k] = clamp(p.attrs[k] + 2, 25, 97);
+      }
+    }
 
     this.resetKickoff(0, true);
   }
@@ -137,7 +159,13 @@ export class MatchCore {
       this.markActiveFlags();
       return;
     }
-    if (this.userControl === 'pro' && this.proPlayer) {
+    if (this.userControl === 'gk' && this.teams[0].gk) {
+      const gk = this.teams[0].gk;
+      if (this.activeId !== gk.id) { this.activeId = gk.id; this.userCharge = 0; this.userShootArmed = false; }
+      this.markActiveFlags();
+      return;
+    }
+    if (this.userControl === 'pro' && this.proPlayer && !this.proPlayer.sentOff) {
       if (this.activeId !== this.proPlayer.id) { this.activeId = this.proPlayer.id; this.userCharge = 0; this.userShootArmed = false; }
       this.markActiveFlags();
       return;
@@ -268,6 +296,7 @@ export class MatchCore {
     this.replayAcc = 0;
     this.lastReplay = null;
     this.replayTimer = 0;
+    this.penalty = null;
     this.lastCompletedPass = null;
     this.callCooldown = 0;
     this.manualSwitchTimer = 0;
@@ -282,6 +311,8 @@ export class MatchCore {
     for (const team of this.teams) {
       const dir = team.attackDir;
       for (const p of team.players) {
+        // Sent-off players stay off the pitch for the rest of the match.
+        if (p.sentOff) { p.vx = 0; p.vz = 0; p.sprinting = false; continue; }
         const prog = KICKOFF_PROGRESS[p.role] ?? 0.45;
         const bx = (BASE_X[p.role]?.[p.slot] ?? 0) * 0.92;
         const relZ = -FIELD.halfL + prog * FIELD.halfL * 2;
@@ -291,7 +322,7 @@ export class MatchCore {
         p.dirX = 0; p.dirZ = dir;
         p.lungeTimer = 0; p.slideTimer = 0; p.slideResolved = false; p.slideSucceeded = false;
         p.lungeResolved = false; p.stunTimer = 0; p.tackleCooldown = 0; p.kickTimer = 0;
-        p.diveTimer = 0; p.holdTimer = 0; p.controlUntil = 0;
+        p.diveTimer = 0; p.divePower = 0; p.diveUp = 0; p.diveCooldown = 0; p.holdTimer = 0; p.controlUntil = 0; p.receivedAt = -10;
         p.celebrate = false; p.celebrateMode = null; p.celebrateTX = 0; p.celebrateTZ = 0; p.dejected = false;
         p.shotReadTimer = 0; p.shotSeqSeen = null;
         p.decisionTimer = 0.2 + this.rng() * 0.3;
@@ -406,6 +437,11 @@ export class MatchCore {
     const input = normalizeInput(rawInput);
     this.updateActiveSelection(false);
     this.handleUserActions(input, dt);
+    // A penalty taker who waits too long loses the chance: the kick is taken for them.
+    if (this.setPiece?.type === 'penalty' && this.time > this.setPiece.takeAt + 5) {
+      const taker = this.playersById[this.setPiece.takerId];
+      if (taker && this.ball.owner === taker) this.shoot(taker, 0.7, 0, !taker.userChar, { shotType: 'normal' });
+    }
 
     const possTeam = this.getPossTeam();
     this.assignments = [
@@ -579,6 +615,7 @@ export class MatchCore {
   movePlayers(dt, input) {
     const userActive = this.userControl !== 'ai' ? this.activePlayer() : null;
     for (const p of this.players) {
+      if (p.sentOff) { p.vx = 0; p.vz = 0; p.sprinting = false; p.x = p.sentOffX ?? p.x; p.z = p.sentOffZ ?? p.z; continue; }
       if (p === userActive) this.userControlPlayer(p, dt, input);
       else this.aiControlPlayer(p, dt);
       p.x += p.vx * dt;
@@ -588,8 +625,10 @@ export class MatchCore {
     // Soft player-player separation.
     for (let i = 0; i < this.players.length; i++) {
       const a = this.players[i];
+      if (a.sentOff) continue;
       for (let j = i + 1; j < this.players.length; j++) {
         const c = this.players[j];
+        if (c.sentOff) continue;
         let dx = c.x - a.x;
         let dz = c.z - a.z;
         let d = Math.hypot(dx, dz);
@@ -604,6 +643,7 @@ export class MatchCore {
     }
 
     for (const p of this.players) {
+      if (p.sentOff) continue;
       if (p.isGK) {
         p.x = clamp(p.x, -FIELD.halfW + 1.2, FIELD.halfW - 1.2);
         p.z = clamp(p.z, -FIELD.halfL + 0.55, FIELD.halfL - 0.55);
@@ -613,7 +653,7 @@ export class MatchCore {
       }
       const moving = Math.hypot(p.vx, p.vz);
       if (!p.isGK) {
-        if (p.sprinting && moving > 1.2) p.stamina -= dt * 1.4 * p.team.style.stamina;
+        if (p.sprinting && moving > 1.2) p.stamina -= dt * 1.4 * p.team.style.stamina * staminaDrainMul(p);
         else p.stamina += dt * 0.85;
         p.stamina = clamp(p.stamina, 0, p.staminaMax);
       }
@@ -643,8 +683,10 @@ export class MatchCore {
       if (p.tackleCooldown > 0) p.tackleCooldown = Math.max(0, p.tackleCooldown - dt);
       if (p.kickTimer > 0) p.kickTimer = Math.max(0, p.kickTimer - dt);
       if (p.diveTimer > 0) p.diveTimer = Math.max(0, p.diveTimer - dt);
+      if (p.diveCooldown > 0) p.diveCooldown = Math.max(0, p.diveCooldown - dt);
       if (p.shotReadTimer > 0) p.shotReadTimer = Math.max(0, p.shotReadTimer - dt);
     }
+    if (this.foulCooldown > 0) this.foulCooldown = Math.max(0, this.foulCooldown - dt);
   }
 
   // -------------------------------------------------------------------------
@@ -658,19 +700,22 @@ export class MatchCore {
     let r;
     if (p.isGK) {
       // Cap the saves bonus so a busy keeper does not auto-win MOTM every match.
-      r = 6.1 + Math.min(s.saves, 8) * 0.26 + s.passesCompleted * 0.018 - conceded * 0.34;
+      r = 6.1 + Math.min(s.saves, 8) * 0.26 + s.passesCompleted * 0.018 - conceded * 0.34 + (s.blocks ?? 0) * 0.05;
     } else {
       r = 6.0
-        + s.goals * 1.05
-        + s.assists * 0.65
+        + s.goals * goalRatingWeight(p)
+        + s.assists * assistRatingWeight(p)
         + s.keyPasses * 0.16
         + s.shotsOnTarget * 0.1
         - Math.max(0, s.shots - s.shotsOnTarget) * 0.035
         + Math.min(s.passesCompleted, 50) * 0.014
         + s.tackles * 0.13
-        + s.interceptions * 0.11;
+        + s.interceptions * 0.11
+        + (s.blocks ?? 0) * 0.06;
       if (p.role === 'DEF' && conceded === 0) r += 0.22;
     }
+    // Discipline: a booking or a red card costs rating points.
+    r -= (p.sentOff ? 0.8 : 0) + (p.yellow ? 0.2 : 0);
     p.rating = round1(clamp(r, 4.5, 9.9));
   }
 
@@ -702,6 +747,7 @@ export class MatchCore {
       id: p.id, name: p.name, number: p.number, role: p.role, pos: p.pos,
       rating: p.rating, goals: p.stats.goals, assists: p.stats.assists,
       passes: p.stats.passesCompleted, tackles: p.stats.tackles, saves: p.stats.saves, isPro: p.isPro,
+      yellow: p.yellow, red: p.sentOff ? 1 : 0, sentOff: p.sentOff,
     }));
   }
 
@@ -719,6 +765,9 @@ export class MatchCore {
       corners: [a.stats.corners, b.stats.corners],
       saves: [a.stats.saves, b.stats.saves],
       tackles: [a.stats.tackles, b.stats.tackles],
+      fouls: [a.stats.fouls, b.stats.fouls],
+      yellow: [a.stats.yellow, b.stats.yellow],
+      red: [a.stats.red, b.stats.red],
     };
   }
 

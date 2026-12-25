@@ -31,7 +31,20 @@ const PRO_NUMBER_POOL = {
   W: [11, 7, 17, 20, 30],
   CM: [8, 10, 14, 18, 21],
   DF: [4, 5, 3, 15, 24],
+  GK: [1, 13, 22, 31, 40],
 };
+
+/** Raise every player in a lineup by `delta` attribute points (live Goalkeeper career only). */
+export function boostLineup(players, delta = 0) {
+  if (!delta || !Array.isArray(players)) return players;
+  return players.map((p) => {
+    const attrs = {};
+    for (const key of ['pace', 'shooting', 'passing', 'dribbling', 'defending', 'physical']) {
+      attrs[key] = Math.round(clamp((p.attrs?.[key] ?? 50) + delta, 25, 99));
+    }
+    return { ...p, attrs, ovr: computeOvr(attrs, p.role) };
+  });
+}
 
 export function pickProNumber(clubId, position) {
   const used = new Set(getSquad(clubId).map((p) => p.number));

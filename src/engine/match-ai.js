@@ -6,6 +6,7 @@
 import {
   FIELD, BASE_X, clamp, dist2, baseSpeed, staminaFactor, laneStats, norm2, keeperSkill,
 } from './match-helpers.js';
+import { moveSpeedMul } from './trait-effects.js';
 
 export default {
   // -----------------------------------------------------------------------
@@ -34,9 +35,10 @@ export default {
     let want = style.press >= 1.25 ? 2 : 1;
     if (possTeam === null) want = 2;
     const setP = this.setPiece;
-    if (setP && setP.team !== t.index) {
-      if (setP.type === 'corner' || setP.type === 'goalkick') want = 0;
-      else want = 1;
+    if (setP && (setP.type === 'penalty' || (setP.team !== t.index && (setP.type === 'corner' || setP.type === 'goalkick')))) {
+      want = 0;
+    } else if (setP && setP.team !== t.index) {
+      want = 1;
     }
     want = Math.min(want, sorted.length);
     const chosen = [];
@@ -77,6 +79,7 @@ export default {
     if (canSprint) sp *= 1.22;
     if (p.teamIndex === 1) sp *= this.diff.aiSpeed;
     if (p.kickTimer > 0) sp *= 0.7;
+    sp *= moveSpeedMul(p, { hasBall: this.ball.owner === p, sprinting: canSprint });
     const k = Math.min(1, dt * 14);
     p.vx += (dx * sp - p.vx) * k;
     p.vz += (dz * sp - p.vz) * k;
@@ -102,6 +105,13 @@ export default {
     if (p.lungeTimer > 0 || p.slideTimer > 0) return;
     const b = this.ball;
     const t = p.team;
+    // Everyone else stands outside the box and watches a penalty.
+    if (this.setPiece?.type === 'penalty' && b.owner !== p) {
+      p.vx = 0; p.vz = 0; p.sprinting = false;
+      const dx = b.x - p.x; const dz = b.z - p.z; const l = Math.hypot(dx, dz) || 1;
+      p.dirX = dx / l; p.dirZ = dz / l;
+      return;
+    }
     if (b.owner === p) { this.ownerDribble(p, dt); return; }
 
     const possTeam = this.getPossTeam();
@@ -368,6 +378,19 @@ export default {
     const reaction = p.teamIndex === 1 ? this.diff.aiReaction : 1;
     const ready = this.time >= p.controlUntil - 0.14;
     const setP = this.setPiece && this.setPiece.team === t.index && this.setPiece.takerId === p.id ? this.setPiece : null;
+    // Penalty: stand still, then strike it once the referee allows it.
+    if (setP && setP.type === 'penalty') {
+      p.vx = 0; p.vz = 0; p.sprinting = false;
+      p.dirX = 0; p.dirZ = t.attackDir;
+      p.decisionTimer -= dt;
+      if (p.decisionTimer <= 0 && ready) {
+        p.decisionTimer = 0.12;
+        if (this.time >= setP.takeAt && b.owner === p) {
+          this.shoot(p, 0.72, 0, !p.userChar, { shotType: 'normal' });
+        }
+      }
+      return;
+    }
 
     if (p.decisionTimer <= 0 && ready) {
       const decided = this.aiOwnerDecide(p, setP);
@@ -389,6 +412,7 @@ export default {
     if (p.kickTimer > 0) mul *= 0.62;
     let sp = baseSpeed(p) * staminaFactor(p) * mul * (style.sprint ?? 1);
     if (p.teamIndex === 1) sp *= this.diff.aiSpeed;
+    sp *= moveSpeedMul(p, { hasBall: true, sprinting: sprint });
     const k = Math.min(1, dt * 13);
     p.vx += (dir.x * sp - p.vx) * k;
     p.vz += (dir.z * sp - p.vz) * k;
@@ -431,7 +455,7 @@ export default {
       return false;
     }
 
-    const setHold = !!setP && (setP.type === 'throwin' || setP.type === 'goalkick');
+    const setHold = !!setP && (setP.type === 'throwin' || setP.type === 'goalkick' || setP.type === 'freekick');
 
     // 3. Shoot?
     let shotProb = 0;
@@ -605,6 +629,12 @@ export default {
           this.clearBall(gk);
         }
       }
+      return;
+    }
+
+    // Penalty: stay on the line, slightly off it, and let the save logic react.
+    if (this.setPiece?.type === 'penalty') {
+      this.steer(gk, 0, ownGoalZ + dir * 0.5, 1.4, false, 0.12, dt);
       return;
     }
 

@@ -191,7 +191,9 @@ export class MatchView {
   /** Map screen-relative input (sx = right, sy = up) to world axes for the current camera. */
   inputToWorld(sx, sy) {
     const mode = cameraType(this.camSettings?.type).mode;
-    if (mode !== 'end') return { mx: sy, mz: sx };
+    // Goalkeeper mode uses its own camera behind the goal, so always map through
+    // the real camera direction: up = toward the pitch, right = screen right.
+    if (mode !== 'end' && this.match?.engine?.userControl !== 'gk') return { mx: sy, mz: sx };
     // End to End looks up the pitch (+z) with a small sideways lean. Use the
     // camera's real ground direction so the controls always match the picture.
     const fx = this.camLook.x - this.camPos.x;
@@ -265,11 +267,11 @@ export class MatchView {
 
     // Players
     let seed = Math.floor(Math.random() * 7);
-    // Your character: your career pro, or your team's first forward in other modes.
-    const proInMatch = engine.players.some((p) => p.teamIndex === 0 && p.isPro);
+    // Your character: the career pro, the keeper in Goalkeeper mode, or your
+    // team's first forward in other modes (flagged by the engine as userChar).
     for (const p of engine.players) {
       const club = getTeam(p.team.clubId) ?? getTeam('man-utd');
-      const isUser = p.isPro || (!proInMatch && p.teamIndex === 0 && p.userStar);
+      const isUser = !!p.userChar;
       // The custom shirt number shows on your character in every live match.
       const number = isUser && this.userLook?.number != null ? this.userLook.number : p.number;
       const model = createPlayerModel({
@@ -507,6 +509,31 @@ export class MatchView {
     const lens = this.lensFor();
     const danger = clamp((Math.abs(b.z + b.vz * 0.22) - 14) / 15, 0, 1);
 
+    if (engine.userControl === 'gk') {
+      // Goalkeeper mode: a player-focused camera behind your own goal. It stays
+      // close to your keeper, keeps the goalmouth and the ball in view, and
+      // turns with the play instead of following the TV broadcast.
+      const gk = engine.teams[0].gk;
+      const dir = engine.teams[0].attackDir;
+      const ownGoalZ = -dir * FIELD.halfL;
+      const gx = gk ? gk.x : 0;
+      const gz = gk ? gk.z : ownGoalZ + dir * 2.2;
+      const distFromGoal = clamp((b.z - ownGoalZ) * dir, 0, 64);
+      const near = clamp(distFromGoal / 34, 0, 1);
+      // Tall phone screens get a higher, wider view so the goalmouth stays in frame.
+      const tall = clamp((1.1 - (this.camera.aspect || 1.6)) / 0.6, 0, 1);
+      return {
+        lens,
+        fov: 62 + tall * 9 - near * 8,
+        x: clamp(gx * 0.5, -5, 5),
+        y: 7.2 + tall * 1.1,
+        z: ownGoalZ - dir * (6.4 + near * 1.0),
+        lookX: clamp(gx * 0.55 + (b.x - gx) * 0.3, -10, 10),
+        lookY: 0.9 - tall * 0.35 + near * 0.5,
+        lookZ: clamp(gz + dir * (3.4 - tall * 1.3 + near * 11.5) + (b.z - gz) * 0.22, ownGoalZ + dir * 1.0, FIELD.halfL - 2),
+      };
+    }
+
     if (lens.mode === 'end') {
       // High drone behind your goal (+z is up the screen). It follows the
       // ball from end to end, so the whole pitch slides through the frame.
@@ -715,6 +742,9 @@ export class MatchView {
       for (const p of engine.players) {
         const model = this.models.get(p.id);
         if (!model) continue;
+        // A sent-off player is not on the pitch.
+        model.group.visible = !p.sentOff;
+        if (p.sentOff) continue;
         const sp = sample.players.get(p.id);
         if (sp) {
           model.update({
@@ -730,7 +760,9 @@ export class MatchView {
     } else {
       for (const p of engine.players) {
         const model = this.models.get(p.id);
-        if (model) model.update(p, dt);
+        if (!model) continue;
+        model.group.visible = !p.sentOff;
+        if (!p.sentOff) model.update(p, dt);
       }
       this.placeBallVisual(b.x, b.y, b.z, b.vx, b.vz, dt);
 

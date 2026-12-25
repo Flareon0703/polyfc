@@ -128,6 +128,19 @@ export function homeScreen(app) {
         </ul>
         <div class="mode-cta"><button class="btn btn-lime btn-block" data-action="go-freeplay">${icon('ball', 16)} Set up a match</button></div>
       </article>
+
+      <article class="mode-card mode-gk" style="--mc:#B8A6FF">
+        <div class="mode-top"><span class="mode-ico">${icon('glove', 24)}</span><span class="mode-kicker">Goalkeeper Mode</span></div>
+        <h3>Be the last<br>line of defence.</h3>
+        <p>A close camera behind your goal, your gloves on the line, and a second stick on the right that sets the direction you save. Save the shot, then start the attack.</p>
+        <ul class="mode-list">
+          <li>${icon('check', 14)} Player camera focused on your keeper, not the TV broadcast</li>
+          <li>${icon('check', 14)} Right save stick: push towards the ball to dive and reach further</li>
+          <li>${icon('check', 14)} Fouls, yellow cards, red cards and penalties at both ends</li>
+          <li>${icon('check', 14)} Your Personality and Goalkeeping PlayStyles work in goal</li>
+        </ul>
+        <div class="mode-cta"><button class="btn btn-lime btn-block" data-action="go-gk">${icon('glove', 16)} Go in goal</button></div>
+      </article>
     </section>
 
     <section class="home-section">
@@ -154,6 +167,90 @@ export function homeScreen(app) {
       <span>${icon('ball', 14)} POLYFC · a self-contained low-poly football game</span>
       <span>Progress saves automatically in this browser.</span>
     </footer>
+  </div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Goalkeeper mode setup
+// ---------------------------------------------------------------------------
+
+export function gkState(app) {
+  const g = app.save.gk ?? {};
+  const clubId = CLUBS[g.clubId] ? g.clubId : 'liverpool';
+  let oppId = CLUBS[g.oppId] && g.oppId !== clubId ? g.oppId : CLUB_IDS.find((id) => id !== clubId) ?? 'man-utd';
+  const minutes = [2, 3, 4, 6].includes(Number(g.minutes)) ? Number(g.minutes) : 4;
+  const difficultyId = DIFFICULTIES[g.difficultyId] ? g.difficultyId : 'pro';
+  return { clubId, oppId, minutes, difficultyId };
+}
+
+export function gkSetupScreen(app) {
+  const gk = gkState(app);
+  const club = CLUBS[gk.clubId];
+  const opp = CLUBS[gk.oppId];
+  const diff = DIFFICULTIES[gk.difficultyId];
+  const tile = (c, selected, action, otherId) => {
+    const isOther = c.id === otherId;
+    return `<button class="club-tile ${selected ? 'selected' : ''} ${isOther ? 'is-other' : ''}" data-action="${action}" data-club="${c.id}" title="${isOther ? 'Swap sides' : `Pick ${c.shortName}`}">
+      ${crest(c.id, 44)}
+      <span class="club-tile-body">
+        <b>${esc(c.shortName)}</b>
+        <span class="club-tile-sub">${esc(c.nickname)}</span>
+        <span class="club-tile-meta">${stylePill(c.playstyle)}</span>
+      </span>
+      ${selected ? `<span class="tile-check">${icon('check', 14)}</span>` : ''}
+    </button>`;
+  };
+  return `<div class="setup">
+    <div class="page-head">
+      <button class="btn btn-ghost btn-sm" data-action="nav-home">${icon('arrowLeft', 15)} Home</button>
+      <div>
+        <div class="kicker">Goalkeeper mode</div>
+        <h1>Take the gloves</h1>
+        <p class="page-sub">You control only your goalkeeper. The camera sits behind your goal and follows you, and the save stick on the right sets the direction you dive.</p>
+      </div>
+    </div>
+    <div class="setup-grid">
+      <div class="setup-main">
+        <section class="panel">
+          <div class="panel-head"><h2>${icon('home', 18)} Your club</h2><span class="panel-hint">${esc(club.stadium)} · ${esc(club.motto)}</span></div>
+          <div class="club-grid">${CLUB_LIST.map((c) => tile(c, c.id === gk.clubId, 'gk-club', gk.oppId)).join('')}</div>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><h2>${icon('swords', 18)} Opponent</h2><span class="panel-hint">${esc(opp.managerAI.name)} · ${esc(opp.stadium)}</span></div>
+          <div class="club-grid">${CLUB_LIST.map((c) => tile(c, c.id === gk.oppId, 'gk-opp', gk.clubId)).join('')}</div>
+        </section>
+      </div>
+      <aside class="setup-side">
+        <div class="match-card panel">
+          <div class="match-card-teams">
+            <div class="mc-team"><span class="mc-tag">You</span>${crest(club.id, 76)}<b>${esc(club.shortName)}</b><span class="mc-code">${esc(club.code)}</span></div>
+            <span class="mc-vs">${icon('swords', 18)}</span>
+            <div class="mc-team"><span class="mc-tag ghost">Opponent</span>${crest(opp.id, 76)}<b>${esc(opp.shortName)}</b><span class="mc-code">${esc(opp.code)}</span></div>
+          </div>
+          <div class="gk-howto">
+            <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span>move the keeper inside the box</span></div>
+            <div><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> <span>dive: the direction you save · up = high, down = low</span></div>
+            <div><span class="gk-stick-chip">SAVE stick</span> <span>same job on a phone, on the right of the screen</span></div>
+            <div><kbd>Space</kbd> <span>roll the ball out</span> · <kbd>F</kbd> <span>punt it clear</span></div>
+          </div>
+
+          <div class="opt-block">
+            <label class="opt-label">Difficulty</label>
+            <div class="seg">${DIFF_ORDER.map((id) => `<button class="seg-btn ${gk.difficultyId === id ? 'selected' : ''}" data-action="gk-diff" data-value="${id}">${esc(DIFFICULTIES[id].name)}</button>`).join('')}</div>
+            <p class="opt-desc">${esc(diff.desc)}</p>
+          </div>
+
+          <div class="opt-block">
+            <label class="opt-label">Match length</label>
+            <div class="seg">${[2, 3, 4, 6].map((m) => `<button class="seg-btn ${gk.minutes === m ? 'selected' : ''}" data-action="gk-min" data-value="${m}">${m} min</button>`).join('')}</div>
+            <p class="opt-desc">Real-time minutes. A 4-minute match is the full PolyFC experience.</p>
+          </div>
+
+          <div class="trait-note">${icon('spark', 13)} Your character's Personality and Goalkeeping PlayStyles (Far Reach, Footwork, Rush Out and more) apply to your keeper. Change them in the shirt button at the top of the screen.</div>
+          <button class="btn btn-lime btn-xl btn-block" data-action="gk-start">${icon('glove', 18)} Take your place in goal</button>
+        </div>
+      </aside>
+    </div>
   </div>`;
 }
 

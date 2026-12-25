@@ -2,6 +2,8 @@
 // Coordinates: x = width (-halfW..halfW), z = length (-halfL..halfL), y = up.
 // Team 0 always attacks +z; team 1 always attacks -z.
 
+import { PERSONALITIES } from '../data/traits.js';
+
 export const FIELD = {
   halfW: 22,
   halfL: 32,
@@ -101,7 +103,21 @@ export function normalizeInput(raw = {}) {
     switchPlayer: !!raw.switchPlayer,
     through: !!raw.through,
     shotType: raw.shotType || 'normal',
+    // Goalkeeper mode: right stick / arrow keys set the dive direction.
+    // x = stick right, y = stick up (screen space); wx/wz = the same in world axes.
+    dive: {
+      x: Number(raw.dive?.x ?? 0) || 0,
+      y: Number(raw.dive?.y ?? 0) || 0,
+      wx: Number(raw.dive?.wx ?? 0) || 0,
+      wz: Number(raw.dive?.wz ?? 0) || 0,
+      mag: Number(raw.dive?.mag ?? 0) || 0,
+    },
   };
+}
+
+/** True for the one character that is "your player" in this match. */
+export function isUserChar(p) {
+  return !!p?.userChar;
 }
 
 const LIVE_ATTR_BASE = 78;
@@ -114,8 +130,14 @@ export function makeRuntimePlayer(src, team, teamIndex, attackDir, slot) {
   for (const [key, value] of Object.entries(src.attrs)) {
     attrs[key] = Math.round(clamp(LIVE_ATTR_BASE + ((value ?? LIVE_ATTR_BASE) - LIVE_ATTR_BASE) * LIVE_ATTR_SPREAD, 25, 97));
   }
-  const staminaMax = 100 + Math.round(src.staminaBonus ?? 0);
+  let staminaMax = 100 + Math.round(src.staminaBonus ?? 0);
   const isGK = src.role === 'GK';
+  // Personality bonuses apply to your one character after the league-average compression.
+  const persona = PERSONALITIES[src.personality];
+  if (persona?.bonuses) {
+    for (const [k, v] of Object.entries(persona.bonuses)) attrs[k] = clamp((attrs[k] ?? LIVE_ATTR_BASE) + v, 25, 97);
+  }
+  if (persona?.staminaMax) staminaMax += persona.staminaMax;
   return {
     id: src.id,
     name: src.name,
@@ -131,6 +153,13 @@ export function makeRuntimePlayer(src, team, teamIndex, attackDir, slot) {
     // In modes without a career pro, the first forward of the user's team
     // wears the saved custom look ("your striker").
     userStar: teamIndex === 0 && !isGK && src.role === 'FWD' && slot === 0,
+    // Goalkeeper mode: the user's keeper is your character.
+    userKeeper: teamIndex === 0 && isGK && !!src.userKeeper,
+    // Set by MatchCore once the whole team is known (the one character per match).
+    userChar: false,
+    // Your character's Personality and PlayStyles (see data/traits.js).
+    playstyles: Array.isArray(src.playstyles) ? src.playstyles.slice() : [],
+    personality: src.personality && PERSONALITIES[src.personality] ? src.personality : null,
     attrs,
     stamina: staminaMax,
     staminaMax,
@@ -143,14 +172,17 @@ export function makeRuntimePlayer(src, team, teamIndex, attackDir, slot) {
     lungeDirX: 0, lungeDirZ: 0, slideDirX: 0, slideDirZ: 0,
     lungeResolved: false,
     stunTimer: 0, tackleCooldown: 0, kickTimer: 0, diveTimer: 0, diveDirX: 0,
+    diveDirZ: 0, divePower: 0, diveUp: 0, diveCooldown: 0,
     smotherReadyAt: 0, shotSeqSeen: null, shotReadTimer: 0,
-    holdTimer: 0, decisionTimer: 0.3, controlUntil: 0,
+    holdTimer: 0, decisionTimer: 0.3, controlUntil: 0, receivedAt: -10,
+    // Discipline
+    yellow: 0, sentOff: false,
     runAmount: 0, runPhase: Math.random() * Math.PI * 2,
     celebrate: false, celebrateMode: null, celebrateTX: 0, celebrateTZ: 0, dejected: false,
     rating: 6.0,
     stats: {
       goals: 0, assists: 0, shots: 0, shotsOnTarget: 0, passes: 0, passesCompleted: 0,
-      keyPasses: 0, tackles: 0, interceptions: 0, saves: 0, touches: 0,
+      keyPasses: 0, tackles: 0, interceptions: 0, saves: 0, blocks: 0, fouls: 0, touches: 0,
     },
   };
 }
@@ -158,7 +190,7 @@ export function makeRuntimePlayer(src, team, teamIndex, attackDir, slot) {
 export function makeTeamStats() {
   return {
     possession: 0, shots: 0, shotsOnTarget: 0, passes: 0, passesCompleted: 0,
-    tackles: 0, interceptions: 0, saves: 0, corners: 0,
+    tackles: 0, interceptions: 0, saves: 0, corners: 0, fouls: 0, yellow: 0, red: 0,
   };
 }
 

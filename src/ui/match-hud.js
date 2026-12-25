@@ -19,6 +19,13 @@ function isCoarsePointer() {
 }
 
 function keysHint(m) {
+  if (m?.userControl === 'gk') {
+    return `
+        <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move keeper · <kbd>Esc</kbd> pause</div>
+        <div><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> dive: the direction you save</div>
+        <div><kbd>Space</kbd> roll out · <kbd>F</kbd> punt clear</div>
+        <div>Push up on the save stick for high shots, down for low</div>`;
+  }
   const pro = m?.mode === 'career' || m?.mode === 'national' || m?.userControl === 'pro';
   const shots = SHOT_TYPE_ORDER
     .map((id) => `<span><kbd>${SHOT_TYPES[id].key}</kbd> ${id === 'normal' ? 'shoot' : id}</span>`)
@@ -96,7 +103,9 @@ export function mountHud(app) {
         <button class="tbtn tbtn-slide" data-touch="slide" aria-label="Slide tackle">SLIDE</button>
         ${touchShotButtons()}
         <button class="tbtn tbtn-pass" data-touch="pass" aria-label="Pass, tackle or call for the ball">PASS</button>
+        <button class="tbtn tbtn-punt" data-touch="punt" aria-label="Punt the ball clear">PUNT</button>
       </div>
+      <div class="gk-stick" id="gk-stick" role="group" aria-label="Save direction"><span class="gk-stick-label">SAVE</span><div class="touch-knob" id="gk-knob"></div></div>
     </div>
   `;
 
@@ -119,48 +128,52 @@ export function mountHud(app) {
   // Touch input is kept in screen space (sx = right, sy = up). The view maps
   // it to world axes so the stick matches whichever camera is selected.
   app.touch = { active: false, id: null, sx: 0, sy: 0 };
+  // Goalkeeper mode: the right stick sets the save (dive) direction.
+  app.touch2 = { active: false, id: null, sx: 0, sy: 0 };
   const inp = app.input;
+  const gkStick = $('gk-stick');
+  const gkKnob = $('gk-knob');
 
-  const resetStick = () => {
-    app.touch.active = false; app.touch.id = null; app.touch.sx = 0; app.touch.sy = 0;
-    if (refs.knob) refs.knob.style.transform = 'translate(0px, 0px)';
-  };
-
-  const stickMove = (e) => {
-    if (!app.touch.active || (app.touch.id !== null && e.pointerId !== app.touch.id)) return;
-    const r = refs.stick.getBoundingClientRect();
-    const cx = r.left + r.width / 2;
-    const cy = r.top + r.height / 2;
-    const max = r.width * 0.36;
-    let dx = e.clientX - cx;
-    let dy = e.clientY - cy;
-    const len = Math.hypot(dx, dy);
-    if (len > max) { dx = (dx / len) * max; dy = (dy / len) * max; }
-    if (refs.knob) refs.knob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
-    const nx = dx / max;
-    const ny = dy / max;
-    const dead = 0.16;
-    // Screen space: stick right is +sx, stick up is +sy. buildInput maps
-    // these through the active camera (side-on or End to End).
-    app.touch.sx = Math.abs(nx) < dead ? 0 : nx;
-    app.touch.sy = Math.abs(ny) < dead ? 0 : -ny;
-  };
-
-  if (refs.stick) {
-    refs.stick.addEventListener('pointerdown', (e) => {
+  const bindStick = (el, knob, store) => {
+    if (!el) return;
+    const reset = () => {
+      store.active = false; store.id = null; store.sx = 0; store.sy = 0;
+      if (knob) knob.style.transform = 'translate(0px, 0px)';
+    };
+    const move = (e) => {
+      if (!store.active || (store.id !== null && e.pointerId !== store.id)) return;
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const max = r.width * 0.36;
+      let dx = e.clientX - cx;
+      let dy = e.clientY - cy;
+      const len = Math.hypot(dx, dy);
+      if (len > max) { dx = (dx / len) * max; dy = (dy / len) * max; }
+      if (knob) knob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+      const nx = dx / max;
+      const ny = dy / max;
+      const dead = 0.16;
+      // Screen space: stick right is +sx, stick up is +sy. buildInput maps
+      // these through the active camera (side-on, End to End or goalkeeper).
+      store.sx = Math.abs(nx) < dead ? 0 : nx;
+      store.sy = Math.abs(ny) < dead ? 0 : -ny;
+    };
+    el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      if (app.touch.active) return; // ignore a second finger on the stick
-      app.touch.active = true;
-      app.touch.id = e.pointerId;
-      try { refs.stick.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-      stickMove(e);
+      if (store.active) return; // ignore a second finger on the stick
+      store.active = true;
+      store.id = e.pointerId;
+      try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      move(e);
     });
-    refs.stick.addEventListener('pointermove', stickMove);
-    const end = () => resetStick();
-    refs.stick.addEventListener('pointerup', end);
-    refs.stick.addEventListener('pointercancel', end);
-    refs.stick.addEventListener('lostpointercapture', end);
-  }
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', reset);
+    el.addEventListener('pointercancel', reset);
+    el.addEventListener('lostpointercapture', reset);
+  };
+  bindStick(refs.stick, refs.knob, app.touch);
+  bindStick(gkStick, gkKnob, app.touch2);
 
   const touchButtons = root.querySelectorAll('[data-touch]');
   const setBtnOn = (btn, on) => btn.classList.toggle('down', on);
@@ -175,6 +188,7 @@ export function mountHud(app) {
       else if (kind === 'through') inp.throughEdge = true;
       else if (kind === 'switch') inp.switchEdge = true;
       else if (kind === 'slide') inp.shootDownEdge = true;
+      else if (kind === 'punt') { inp.shootDownEdge = true; inp.shootUpEdge = true; }
       else if (kind === 'shoot') {
         inp.shotType = btn.dataset.shot || 'normal';
         inp.shotKey = `touch-${inp.shotType}`;
@@ -221,7 +235,11 @@ export function syncStatic(app) {
   // Player Career controls only the pro, so SWITCH has nothing to do.
   const hud = $('hud-root');
   hud?.classList.toggle('is-career', m.userControl === 'pro');
+  hud?.classList.toggle('is-gk', m.userControl === 'gk');
   hud?.classList.remove('hud-celebrate', 'replaying');
+  if (app.touch2) { app.touch2.active = false; app.touch2.sx = 0; app.touch2.sy = 0; }
+  const gkKnob = $('gk-knob');
+  if (gkKnob) gkKnob.style.transform = 'translate(0px, 0px)';
   if (refs.keys) refs.keys.innerHTML = keysHint(m);
   if (refs.knob) refs.knob.style.transform = 'translate(0px, 0px)';
   releaseTouchButtons();
@@ -256,7 +274,7 @@ export function updateHud(app, dt) {
   const p = eng.activePlayer();
   if (p) {
     // Your character wears your custom shirt number (see the character menu).
-    const customNum = (p.isPro || p.userStar) ? app.view?.userLook?.number : null;
+    const customNum = p.userChar ? app.view?.userLook?.number : null;
     setText(refs.pnum, String(customNum != null ? customNum : p.number));
     setText(refs.pname, p.name);
     const roleLong = ROLE_LONG[p.role] || p.role;
@@ -265,7 +283,7 @@ export function updateHud(app, dt) {
       : (p.pos && p.pos !== p.role ? p.pos : roleLong);
     setText(refs.prole, p.isPro ? `${posLabel} · You` : posLabel);
     setText(refs.prating, Number(p.rating).toFixed(1));
-    refs.player.classList.toggle('is-pro', !!p.isPro);
+    refs.player.classList.toggle('is-pro', !!p.userChar);
     const stPct = Math.max(0, Math.min(100, (p.stamina / (p.staminaMax || 100)) * 100));
     if (refs.stamina) {
       refs.stamina.style.width = `${stPct.toFixed(1)}%`;
@@ -275,7 +293,13 @@ export function updateHud(app, dt) {
     if (p.stats.goals) tags.push(`<span class="hp-tag goal">${icon('ball', 11)} ${p.stats.goals} goal${p.stats.goals === 1 ? '' : 's'}</span>`);
     if (p.stats.assists) tags.push(`<span class="hp-tag">${p.stats.assists} assist${p.stats.assists === 1 ? '' : 's'}</span>`);
     if (p.stats.saves) tags.push(`<span class="hp-tag">${p.stats.saves} save${p.stats.saves === 1 ? '' : 's'}</span>`);
-    if (p.isPro && p.stats.shotsOnTarget) tags.push(`<span class="hp-tag">${p.stats.shotsOnTarget} on target</span>`);
+    if (p.userChar && p.stats.shotsOnTarget) tags.push(`<span class="hp-tag">${p.stats.shotsOnTarget} on target</span>`);
+    if (p.userChar && p.personality) {
+      const pname = p.personality.charAt(0).toUpperCase() + p.personality.slice(1);
+      tags.push(`<span class="hp-tag trait">${pname}</span>`);
+    }
+    if (p.yellow && !p.sentOff) tags.push('<span class="hp-tag yellow">Yellow card</span>');
+    if (p.sentOff) tags.push('<span class="hp-tag red">Sent off</span>');
     if (p.stunTimer > 0) tags.push('<span class="hp-tag warn">Stunned</span>');
     if (p.sprinting) tags.push('<span class="hp-tag sprint">Sprinting</span>');
     const html = tags.join('');
@@ -365,9 +389,9 @@ function drawMinimap(app, eng) {
     }
     ctx.beginPath();
     ctx.arc(px, py, p.isGK ? 2.6 : 3.2, 0, Math.PI * 2);
-    ctx.fillStyle = p.isPro ? '#FFFFFF' : p.teamIndex === 0 ? '#D7FF3F' : '#FF6A4A';
+    ctx.fillStyle = p.userChar ? '#FFFFFF' : p.teamIndex === 0 ? '#D7FF3F' : '#FF6A4A';
     ctx.fill();
-    if (p.isPro) {
+    if (p.userChar) {
       ctx.beginPath();
       ctx.arc(px, py, 4.8, 0, Math.PI * 2);
       ctx.strokeStyle = '#D7FF3F';
@@ -467,6 +491,38 @@ export function showGoalCard(app, info, ms = 3600) {
   setBanner(app, html, `goal-card show tone-${tone}`, ms);
 }
 
+/** Referee card: foul banner for a yellow card, red card, second yellow or penalty. */
+export function showCardBanner(app, ev, ms = 2100) {
+  const userS = app.match?.userClub?.code || 'YOU';
+  const oppS = app.match?.oppClub?.code || 'OPP';
+  const teamCode = ev.team === 0 ? userS : oppS;
+  // The restart goes to the victim's team, which is the other team from the fouler.
+  const restartCode = ev.team === 0 ? oppS : userS;
+  const isCard = ev.card === 'yellow' || ev.card === 'red' || ev.card === 'second-yellow';
+  const red = ev.card === 'red' || ev.card === 'second-yellow';
+  const word = ev.card === 'red' ? 'RED CARD' : ev.card === 'second-yellow' ? 'SECOND YELLOW' : ev.card === 'yellow' ? 'YELLOW CARD' : ev.penalty ? 'PENALTY!' : 'FREE KICK';
+  const tone = ev.penalty ? (ev.team === 1 ? 'goal' : 'card-red') : red ? 'card-red' : isCard ? 'card-yellow' : (ev.team === 0 ? 'goal' : 'warn');
+  const sub = isCard
+    ? `${ev.sentOff ? 'Sent off · ' : ''}${esc(ev.playerName)} (${esc(teamCode)})`
+    : ev.penalty
+      ? `To ${esc(restartCode)} · ${esc(ev.victimName)} fouled by ${esc(ev.playerName)}`
+      : `${esc(restartCode)} free kick · ${esc(ev.victimName)} fouled by ${esc(ev.playerName)}`;
+  const extra = isCard && ev.penalty ? ' · PENALTY' : '';
+  const iconHtml = isCard
+    ? `<span class="cb-card ${red ? 'red' : 'yellow'}"></span>`
+    : `<span class="cb-card kick">${ev.penalty ? 'P' : 'FK'}</span>`;
+  const html = `<div class="fcb-wrap">
+      ${iconHtml}
+      <div class="fcb-info">
+        <span class="fcb-kicker">${esc(String(ev.minute))}' · ${esc(teamCode)} foul${extra}</span>
+        <b class="fcb-word">${word}</b>
+        <small class="fcb-sub">${sub}</small>
+      </div>
+    </div>`;
+  hideHudToast(app);
+  setBanner(app, html, `card-banner show tone-${tone}`, ms);
+}
+
 /** Clear any pressed touch button (goal, pause, new match). */
 export function releaseTouchButtons() {
   document.querySelectorAll('.tbtn.down').forEach((btn) => btn.classList.remove('down'));
@@ -514,7 +570,11 @@ export function pauseModalBody(app) {
   const attackLine = camType.mode === 'end'
     ? 'Your team attacks up the screen: the controls follow the camera, so up attacks and left and right move across the pitch.'
     : 'The camera is on the main stand: your team attacks to the right.';
-  const tip = m.userControl === 'pro'
+  const tip = m.userControl === 'gk'
+    ? (touch
+      ? 'You are the goalkeeper. Move with the left stick and push the SAVE stick (on the right) towards the ball to dive — up for high shots, down for low. Push to the edge to dive further. With the ball, PASS rolls it out and PUNT clears it.'
+      : 'You are the goalkeeper. Move with W A S D and press the arrow keys to dive: the direction you press is the direction you save (hold Up for high shots, Down for low). Dive towards the ball to get more reach. With the ball, Space rolls it out and F punts it clear.')
+    : m.userControl === 'pro'
     ? (touch
       ? 'You control only your pro. Use PASS to move the ball, or press PASS off the ball to call for it. Your rating climbs with goals, assists, tackles and completed passes.'
       : 'You control only your pro. Pass to move the ball, or press Space off the ball to call for it. Your rating climbs with goals, assists, tackles and completed passes.')
@@ -531,6 +591,37 @@ export function pauseModalBody(app) {
     const timed = id === 'normal' ? ' · hold, release in green = timed finish' : ' · hold, release in green';
     return `<div><kbd>${type.key}</kbd> <span>${esc(type.title)}${timed}</span></div>`;
   }).join('\n        ');
+  if (m.userControl === 'gk') {
+    const gkControls = touch
+      ? `<div class="pc-grid pc-grid-touch">
+          <div><kbd>Left stick</kbd> <span>Move the keeper inside the box</span></div>
+          <div><kbd>SAVE stick</kbd> <span>Dive: direction you save · up = high, down = low</span></div>
+          <div><kbd>PASS</kbd> <span>Roll the ball out to a team-mate</span></div>
+          <div><kbd>PUNT</kbd> <span>Clear the ball long</span></div>
+          <div><kbd>TAP</kbd> <span>Skip a goal replay</span></div>
+        </div>`
+      : `<div class="pc-grid">
+          <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span>Move the keeper inside the box</span></div>
+          <div><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> <span>Dive: direction you save · up = high, down = low</span></div>
+          <div><kbd>Space</kbd> <span>Roll the ball out to a team-mate</span></div>
+          <div><kbd>F</kbd> <span>Punt the ball clear</span></div>
+          <div><kbd>Space</kbd> / tap <span>Skip a goal replay</span></div>
+          <div><kbd>Esc</kbd> / <kbd>P</kbd> <span>Pause</span></div>
+        </div>`;
+    return `${modalHead('Paused', 'Take a breath', `${esc(m.label)} · ${Math.max(1, eng.getMinute())}'`)}
+    <div class="modal-body pause-body">
+      <div class="pause-actions">
+        <button class="btn btn-lime btn-block" data-action="toggle-pause">${icon('play', 16)} Resume match</button>
+        <button class="btn btn-ghost btn-block" data-action="toggle-sound">${icon(snd ? 'sound' : 'mute', 16)} Sound: ${snd ? 'on' : 'off'}</button>
+        <button class="btn btn-ghost btn-block" data-action="quit-match">${icon('x', 16)} Quit match${m.mode === 'freeplay' ? '' : ' (forfeit)'}</button>
+      </div>
+      <div class="pause-controls">
+        <h3>${icon('info', 16)} Goalkeeper controls</h3>
+        ${gkControls}
+        <p class="pause-tip">${tip}</p>
+      </div>
+    </div>`;
+  }
   const controls = touch
     ? `<div class="pc-grid pc-grid-touch">
         <div><kbd>Stick</kbd> <span>Move · push to the edge to sprint</span></div>
@@ -701,6 +792,8 @@ export function freeplayResultBody(app, res) {
         ${statCompare('Pass accuracy', s.passAccuracy[0], s.passAccuracy[1], { suffix: '%' })}
         ${statCompare('Corners', s.corners[0], s.corners[1])}
         ${statCompare('Saves', s.saves?.[0] ?? 0, s.saves?.[1] ?? 0)}
+        ${statCompare('Fouls', s.fouls?.[0] ?? 0, s.fouls?.[1] ?? 0)}
+        ${statCompare('Yellow cards', s.yellow?.[0] ?? 0, s.yellow?.[1] ?? 0)}
       </div>
       ${top.length ? `<div class="ht-stars">
         <h3>${icon('users', 16)} Your top performers</h3>

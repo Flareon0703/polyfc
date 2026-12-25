@@ -1,7 +1,11 @@
 // Ball physics, goals, saves, posts, out-of-bounds restarts and pickups for the
 // live match engine. Methods are mixed into MatchEngine.prototype by match.js.
 
-import { FIELD, clamp, keeperSkill } from './match-helpers.js';
+import { FIELD, clamp, keeperSkill, pointSegment } from './match-helpers.js';
+import {
+  blockChance, receiveReachBonus, interceptRadiusBonus, gkReachBonus, gkStandingBonus,
+  gkDiveReachBonus, gkPickupRadiusBonus, gkSaveChanceBonus, wantsThrowIn,
+} from './trait-effects.js';
 
 const GRAVITY = 20;
 
@@ -70,6 +74,8 @@ export default {
 
     this.resolvePosts();
 
+    // A defender with the Block PlayStyle can throw himself in front of a shot.
+    this.tryBlocks();
     this.checkGoalkeeperSaves();
     if (b.owner) return;
 
@@ -137,11 +143,23 @@ export default {
     const def = gk.attrs.defending ?? 70;
     const speed = Math.hypot(b.vx, b.vz, b.vy);
     const hd = Math.hypot(b.x - gk.x, b.z - gk.z);
-    const reach = 1.1 + (def - 60) * 0.010 + (speed > 27 ? 0.18 : 0);
+    const isUserGk = this.userControl === 'gk' && gk === this.teams[0].gk;
+    let reach = 1.1 + (def - 60) * 0.010 + (speed > 27 ? 0.18 : 0) + gkReachBonus(gk);
+    let vertReach = 2.0 + (def - 60) * 0.005 + (speed > 24 ? 0.12 : 0);
+    if (isUserGk) {
+      // Your keeper saves with his hands, his body and the direction he dives.
+      // A dive towards the ball adds reach (and height when the stick is pushed
+      // up); standing still only covers the middle of the goal.
+      reach = 1.25 + (def - 60) * 0.008 + gkReachBonus(gk) + gkStandingBonus(gk);
+      vertReach = 2.05;
+      if (gk.diveTimer > 0) {
+        reach += 0.55 + (gk.divePower ?? 0) * 0.6 + gkDiveReachBonus(gk);
+        vertReach += 0.35 + (gk.diveUp ?? 0) * 1.0;
+      }
+    }
     if (hd > reach) return;
     // A keeper can only get a hand to a ball within his vertical reach. A chip
     // that sails over his head is out of reach until it drops back down.
-    const vertReach = 2.0 + (def - 60) * 0.005 + (speed > 24 ? 0.12 : 0);
     if (b.y > vertReach) return;
 
     // One attempt per shot.
@@ -164,10 +182,12 @@ export default {
     chance += (1 - clamp(pred.t, 0, 0.8)) * 0.04;
     if (gk.teamIndex === 1) chance *= Math.sqrt(this.diff.aiAccuracy);
     else chance /= Math.sqrt(this.diff.aiAccuracy);
-    chance = clamp(chance, 0.22, 0.88);
+    chance += gkSaveChanceBonus(gk, { speed, shotRange: b.shotRange ?? 99 });
+    chance = clamp(chance, 0.22, 0.92);
 
-    gk.diveTimer = 0.38;
-    gk.diveDirX = Math.sign(readX - gk.x) || 1;
+    const wasDiving = gk.diveTimer > 0.08;
+    gk.diveTimer = Math.max(gk.diveTimer, 0.38);
+    if (!wasDiving) gk.diveDirX = Math.sign(readX - gk.x) || 1;
 
     if (this.rng() >= chance) return;
 
@@ -416,6 +436,8 @@ export default {
     let taker = null;
     let bd = Infinity;
     for (const p of t.outfield) {
+      // A Long Throw specialist takes his team's throw-ins.
+      if (wantsThrowIn(p)) { taker = p; break; }
       const d = Math.hypot(p.x - bx, p.z - bz) + (p.role === 'DEF' ? 2 : 0);
       if (d < bd) { bd = d; taker = p; }
     }
@@ -517,8 +539,43 @@ export default {
   },
 
   // -----------------------------------------------------------------------
-  // Pickups and receptions
+  // Blocked shots and pickups
   // -----------------------------------------------------------------------
+
+  /** Block PlayStyle: a defender close to the flight of a shot can deflect it. */
+  tryBlocks() {
+    const b = this.ball;
+    if (!b.isShot || b.shotSeq == null || this.blockSeq === b.shotSeq) return;
+    const speed = Math.hypot(b.vx, b.vz);
+    if (speed < 6) return;
+    const defTeam = this.teams[1 - b.shotTeam];
+    const t = 0.16;
+    const px = b.x + b.vx * t;
+    const pz = b.z + b.vz * t;
+    const py = b.y + b.vy * t - 0.5 * GRAVITY * t * t;
+    if (py > 2.15) return;
+    for (const p of defTeam.outfield) {
+      if (p.sentOff || p.id === b.shotBy || p.stunTimer > 0) continue;
+      const chance = blockChance(p);
+      if (!chance) continue;
+      const { d, t: seg } = pointSegment(p.x, p.z, b.x, b.z, px, pz);
+      if (seg < 0.05 || seg > 0.95 || d > 1.15) continue;
+      this.blockSeq = b.shotSeq;
+      if (this.rng() >= chance) continue;
+      // Deflect the ball away from goal.
+      const side = p.x >= 0 ? 1 : -1;
+      b.isShot = false; b.shotBy = null; b.shotTeam = null; b.assistCandidate = null; b.curve = 0;
+      b.vx = side * (4 + this.rng() * 5) - b.vx * 0.25;
+      b.vz = -b.vz * 0.35;
+      b.vy = 2 + this.rng() * 2;
+      b.pickupLockId = p.id; b.pickupLockUntil = this.time + 0.25;
+      b.lastTouchTeam = p.teamIndex; b.lastTouchId = p.id;
+      p.kickTimer = 0.2;
+      p.stats.blocks = (p.stats.blocks ?? 0) + 1;
+      this.emit({ type: 'block', playerId: p.id, team: p.teamIndex });
+      return;
+    }
+  },
 
   tryPickups() {
     const b = this.ball;
@@ -544,7 +601,8 @@ export default {
     if (wasPass && targetId && throughSettled) {
       const tgt = this.playersById[targetId];
       if (tgt && b.passTeam === tgt.teamIndex && canUse(tgt)) {
-        const reach = 1.3 + (tgt.attrs.dribbling - 60) * 0.004 + (b.passKind === 'cross' ? 0.25 : 0);
+        const reach = 1.3 + (tgt.attrs.dribbling - 60) * 0.004 + (b.passKind === 'cross' ? 0.25 : 0)
+          + receiveReachBonus(tgt, { high: b.y > 1.1, pass: true });
         if (Math.hypot(b.x - tgt.x, b.z - tgt.z) <= reach) {
           this.handleReception(tgt, false);
           return;
@@ -568,13 +626,17 @@ export default {
         // vacuum up a shot (or a chip dropping over him). Once the ball hits
         // the post, he can claim the rebound.
         if (b.isShot && this.postSeq !== b.shotSeq) continue;
-        radius = 1.0;
+        radius = 1.0 + gkPickupRadiusBonus(p);
       } else if (wasPass && p.teamIndex !== passTeam) {
         // Interceptions need a close read of the lane: a tight radius, no "magnet".
         radius = 0.42 + (p.attrs.defending - 60) * 0.004 + ((p.team.style.intercept ?? 1) - 1) * 0.85;
+        radius += interceptRadiusBonus(p);
+        radius += receiveReachBonus(p, { high: b.y > 1.1 });
         radius = Math.max(0.26, radius * (this.preset?.aiIntercept ?? 1));
-        if (b.y - FIELD.ballR > 0.85) continue;
+        if (b.y - FIELD.ballR > 0.85 && radius < 0.86) continue;
         intercept = true;
+      } else if (!p.isGK) {
+        radius += receiveReachBonus(p, { high: b.y > 1.1, pass: wasPass && p.teamIndex === passTeam });
       }
       const d = Math.hypot(b.x - p.x, b.z - p.z);
       if (d <= radius && d < candD) {

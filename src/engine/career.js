@@ -55,7 +55,14 @@ function round1(v) {
 }
 
 function newStats() {
-  return { apps: 0, goals: 0, assists: 0, motm: 0, ratingSum: 0, wins: 0, draws: 0, losses: 0 };
+  return { apps: 0, goals: 0, assists: 0, motm: 0, ratingSum: 0, wins: 0, draws: 0, losses: 0, cleanSheets: 0 };
+}
+
+/** What counts toward the season target: goals + assists, or clean sheets for a goalkeeper. */
+export function contributionCount(state) {
+  const s = state.stats ?? {};
+  if (state.pro?.role === 'GK') return s.cleanSheets ?? 0;
+  return (s.goals ?? 0) + (s.assists ?? 0);
 }
 
 function newRivalStats() {
@@ -314,6 +321,20 @@ export function simulateCareerMatch(state) {
   const pg = base.goalsFor.filter((g) => g.playerId === 'pro').length;
   const pa = base.goalsFor.filter((g) => g.assistId === 'pro').length;
   const rng = mulberry32(hashSeed(`pro-sim-${salt}`));
+  if (pro.role === 'GK') {
+    // Goalkeeper: the rating comes from clean sheets and goals conceded.
+    const conceded = base.ga;
+    const clean = conceded === 0;
+    let gkRating = 6.6 - conceded * 0.24 + (base.gf > base.ga ? 0.3 : 0) + (rng() - 0.5) * 0.5;
+    if (clean) gkRating = Math.max(gkRating, base.gf > base.ga ? 7.6 : 7.1);
+    const rating = round1(clamp(gkRating, 5.3, 9.5));
+    base.pro = {
+      rating, goals: 0, assists: 0,
+      motm: clean && rating >= 7.3 && rng() < 0.6,
+      simulated: true, minutesPlayed: 70,
+    };
+    return base;
+  }
   let rating = 6.2 + (base.gf - base.ga) * 0.11 + pg * 1.15 + pa * 0.62 + (rng() - 0.5) * 0.8;
   if (base.gf > base.ga) rating += 0.22;
   if (pg >= 2) rating = Math.max(rating, 8.3);
@@ -377,6 +398,7 @@ const KEY_ATTRS = {
   W: ['dribbling', 'pace'],
   CM: ['passing', 'dribbling'],
   DF: ['defending', 'physical'],
+  GK: ['defending', 'physical'],
 };
 
 export function finalizeCareerRound(state, result) {
@@ -471,10 +493,12 @@ export function finalizeCareerRound(state, result) {
   };
 
   // 6. Season and career totals.
+  const cleanSheet = state.pro.role === 'GK' && result.ga === 0;
   for (const block of [state.stats, state.careerTotals]) {
     block.apps++;
     block.goals += proGoals;
     block.assists += proAssists;
+    if (cleanSheet) block.cleanSheets = (block.cleanSheets ?? 0) + 1;
     block.ratingSum += rating;
     if (motm) block.motm++;
     if (outcome === 'W') block.wins++;
@@ -718,7 +742,7 @@ export function ballonDorTargets(state) {
 export function ballonDorWatch(state) {
   const s = state.stats ?? newStats();
   const avg = s.apps > 0 ? s.ratingSum / s.apps : 0;
-  const contrib = s.goals + s.assists;
+  const contrib = contributionCount({ stats: s, pro: state.pro });
   const t = ballonDorTargets(state);
   const target = state.seasonTarget ?? { contributions: 5, rating: 7.0 };
   const targetMet = s.apps > 0 && contrib >= target.contributions && avg >= target.rating;
@@ -834,7 +858,7 @@ export function finishCareerSeason(state) {
   const championId = table[0].clubId;
   const stats = state.stats;
   const avg = stats.apps > 0 ? stats.ratingSum / stats.apps : 0;
-  const contributions = stats.goals + stats.assists;
+  const contributions = contributionCount(state);
   const target = state.seasonTarget;
   const targetMet = stats.apps > 0 && contributions >= target.contributions && avg >= target.rating;
 
@@ -891,6 +915,7 @@ export function finishCareerSeason(state) {
     season: state.season,
     clubId: state.pro.clubId,
     clubName: club.name,
+    role: state.pro.role,
     position: pos, points: row.pts, played: row.played, won: row.won, drawn: row.drawn, lost: row.lost,
     gf: row.gf, ga: row.ga, gd: row.gd,
     championId, championName: CLUBS[championId].name,

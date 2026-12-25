@@ -3,8 +3,16 @@
 import { MatchEngine } from '../src/engine/match.js';
 import { CLUBS } from '../src/data/clubs.js';
 import { getStyleEngine } from '../src/data/playstyles.js';
-import { DIFFICULTIES } from '../src/data/origins.js';
-import { buildClubLineup } from '../src/engine/lineup.js';
+import { DIFFICULTIES, POSITIONS, POSITION_ORDER } from '../src/data/origins.js';
+import { buildClubLineup, boostLineup } from '../src/engine/lineup.js';
+import { createCareerState, getCareerMatchSetup, simulateCareerMatch, finalizeCareerRound, contributionCount } from '../src/engine/career.js';
+import {
+  PERSONALITIES, PERSONALITY_ORDER, PLAYSTYLE_GROUPS, PLAYSTYLE_LIST, normalizeTraits,
+} from '../src/data/traits.js';
+import {
+  shotErrorMul, shotBendMul, lowDrivenActive, passSpeedMul, tackleChanceBonus, blockChance,
+  moveSpeedMul, staminaDrainMul, gkReachBonus,
+} from '../src/engine/trait-effects.js';
 import {
   CAMERA_TYPES, CAMERA_TYPE_ORDER, CAMERA_SLIDERS, DEFAULT_CAMERA_SETTINGS, cameraType, normalizeCameraSettings, cameraLens,
 } from '../src/data/cameras.js';
@@ -389,6 +397,223 @@ check('preset competitive', comp.preset.id === 'competitive' && comp.preset.pass
   const stars = eng.players.filter((p) => p.userStar);
   check('user team has one star player for the custom look', stars.length === 1 && stars[0].teamIndex === 0 && stars[0].role === 'FWD',
     stars.map((p) => `${p.name} #${p.number} ${p.role}`).join(', '));
+}
+
+// 13. Fouls, yellow and red cards, free kicks and penalties.
+{
+  const eng = makeEngine();
+  eng.phase = 'play';
+  const fu = eng.teams[1].outfield[0];
+  const victim = eng.activePlayer();
+  victim.x = 0; victim.z = 20;
+  // Park the other defenders deep so the fouler is the last man.
+  eng.teams[1].outfield.forEach((q, i) => { if (i > 0) { q.x = -10 - i * 2; q.z = -20; } });
+  fu.x = 0; fu.z = 18.5;
+  // rng 0.15: a standing tackle is never a DOGSO red, and 0.15 < 0.18 gives a yellow card.
+  eng.rng = () => 0.15;
+  const ev = eng.commitFoul(fu, victim, 'tackle');
+  const evs = eng.drainEvents();
+  check('foul gives a free kick to the victim team', !!ev && ev.type === 'foul' && ev.card === 'yellow' && !ev.penalty
+    && eng.setPiece?.type === 'freekick' && eng.setPiece.team === 0 && eng.setPiece.takerId === victim.id,
+    `card=${ev?.card} setPiece=${eng.setPiece?.type} fouls=${eng.teams[1].stats.fouls} yellow=${eng.teams[1].stats.yellow}`);
+  check('foul event is emitted with the referee details', evs.some((e) => e.type === 'foul' && e.playerId === fu.id && e.victimId === victim.id && e.minute >= 0)
+    && evs.some((e) => e.type === 'freekick'));
+  check('foul counts on the player and the team', fu.stats.fouls === 1 && eng.teams[1].stats.fouls === 1 && fu.yellow === 1);
+
+  // Second yellow = red: the player leaves the pitch and his team has one fewer outfield player.
+  const before = eng.teams[1].outfield.length;
+  fu.x = 0; fu.z = 18.5; victim.x = 0; victim.z = 20;
+  eng.rng = () => 0.15;
+  const ev2 = eng.commitFoul(fu, victim, 'tackle');
+  check('second yellow card becomes a red card', ev2?.card === 'second-yellow' && ev2.sentOff === true && fu.sentOff === true
+    && eng.teams[1].stats.red === 1 && eng.teams[1].outfield.length === before - 1 && !eng.teams[1].outfield.includes(fu),
+    `card=${ev2?.card} outfield ${before} -> ${eng.teams[1].outfield.length}`);
+  check('sent-off player stays in the player list but off the pitch', eng.players.includes(fu) && eng.lastSentOff?.id === fu.id);
+
+  // Straight red for a last-man slide (DOGSO).
+  const eng3 = makeEngine();
+  eng3.phase = 'play';
+  const fu3 = eng3.teams[1].outfield[0];
+  const v3 = eng3.activePlayer();
+  v3.x = 1; v3.z = 20;
+  // Team 1 defend the +z goal: the other defenders are caught upfield (z = 5), so the fouler is the last man.
+  eng3.teams[1].outfield.forEach((q, i) => { if (i > 0) { q.x = -10 - i * 2; q.z = 5; } });
+  fu3.x = 1; fu3.z = 18.5;
+  eng3.rng = () => 0.1;
+  const ev3 = eng3.commitFoul(fu3, v3, 'slide');
+  check('last-man slide outside the box can be a straight red', ev3?.card === 'red' && ev3.sentOff && !ev3.penalty && fu3.sentOff,
+    `card=${ev3?.card} penalty=${ev3?.penalty}`);
+  // Kickoff after the red card does not put the sent-off player back on the pitch.
+  eng3.drainEvents();
+  eng3.resetKickoff(0, true);
+  check('kickoff leaves the sent-off player out', fu3.sentOff && (fu3.x === fu3.sentOffX && fu3.z === fu3.sentOffZ));
+
+  // Foul in the box = penalty. The AI taker strikes it after the referee's wait.
+  const eng4 = makeEngine();
+  eng4.phase = 'play';
+  const fu4 = eng4.teams[0].outfield[0];
+  const v4 = eng4.teams[1].outfield.find((p) => p.role === 'FWD');
+  eng4.teams[1].outfield.forEach((q, i) => { if (q !== v4) { q.x = 12 + (i % 3) * 2; q.z = -22; } });
+  fu4.x = 0; fu4.z = -25.5;
+  v4.x = 0; v4.z = -27;
+  eng4.rng = () => 0.7;
+  const ev4 = eng4.commitFoul(fu4, v4, 'tackle');
+  const penEv = eng4.drainEvents();
+  const sp = eng4.setPiece;
+  check('foul in the penalty box gives a penalty', ev4?.penalty === true && ev4.inBox && sp?.type === 'penalty' && sp.team === 1
+    && Math.abs(eng4.ball.x) < 0.01 && Math.abs(eng4.ball.z - (-32 + 7.2)) < 0.01 && eng4.ball.owner?.id === sp.takerId
+    && penEv.some((e) => e.type === 'penalty' && e.team === 1), `spot=(${eng4.ball.x.toFixed(1)}, ${eng4.ball.z.toFixed(1)}) taker=${eng4.ball.owner?.name}`);
+  const takerId = sp?.takerId;
+  let penaltyShot = null;
+  for (let i = 0; i < 150 && !penaltyShot; i++) {
+    eng4.step(1 / 60, { mx: 0, mz: 0, pass: false, through: false, shootHeld: false, shootDown: false, shootUp: false, switchPlayer: false });
+    penaltyShot = eng4.drainEvents().find((e) => e.type === 'shot' && e.playerId === takerId) ?? null;
+    if (eng4.phase !== 'play') break;
+  }
+  check('AI penalty taker shoots after the wait', !!penaltyShot && eng4.setPiece === null, `shot=${!!penaltyShot} t=${eng4.time.toFixed(2)}`);
+}
+
+// 14. Your character: Personality and PlayStyles (one character only).
+{
+  const names = ['Scoring', 'Passing', 'Ball Control', 'Defending', 'Physical', 'Goalkeeping'];
+  const counts = Object.fromEntries(PLAYSTYLE_GROUPS.map((g) => [g.id, g.items.length]));
+  check('PlayStyle groups match the requested counts', PLAYSTYLE_GROUPS.length === 6 && PLAYSTYLE_GROUPS.every((g, i) => g.name === names[i])
+    && counts.scoring === 10 && counts.passing === 6 && counts.control === 6 && counts.defending === 6 && counts.physical === 6
+    && counts.defending + counts.physical === 12 && counts.goalkeeping === 7 && PLAYSTYLE_LIST.length === 41, JSON.stringify(counts));
+  const ids = new Set(PLAYSTYLE_LIST.map((it) => it.id));
+  check('PlayStyle list has no duplicate ids', ids.size === PLAYSTYLE_LIST.length && PLAYSTYLE_LIST.every((it) => it.name && it.desc));
+  const wantNames = ['Finesse Shot', 'Low Driven Shot', 'Gamechanger', 'Incisive Pass', 'Pinged Pass', 'Tiki Taka', 'Technical', 'Rapid', 'First Touch',
+    'Intercept', 'Bruiser', 'Aerial Fortress', 'Far Reach', 'Footwork', 'Rush Out'];
+  check('named PlayStyles are present', wantNames.every((n) => PLAYSTYLE_LIST.some((it) => it.name === n)),
+    wantNames.filter((n) => !PLAYSTYLE_LIST.some((it) => it.name === n)).join(', '));
+  check('Personalities are Maverick, Heartbeat and Virtuoso', PERSONALITY_ORDER.length === 3 && PERSONALITIES.maverick.name === 'Maverick'
+    && PERSONALITIES.heartbeat.name === 'Heartbeat' && PERSONALITIES.virtuoso.name === 'Virtuoso' && PERSONALITIES.heartbeat.teamBonus === 2);
+  const clean = normalizeTraits({ personality: 'nope', playstyles: ['finesse', 'finesse', 'bogus', 'power', 'chip', 'trivela', 'deadball'] });
+  check('traits load clean: valid ids, no repeats, four slots', clean.personality === null && clean.playstyles.join(',') === 'finesse,power,chip,trivela', clean.playstyles.join(','));
+  check('no-trait players get neutral effects', shotErrorMul({}) === 1 && passSpeedMul({}) === 1 && shotBendMul({}) === 1 && gkReachBonus({}) === 0 && blockChance({}) === 0);
+  const fin = { playstyles: ['finesse'] };
+  const pw = { playstyles: ['power'] };
+  const ld = { playstyles: ['lowdriven'] };
+  check('PlayStyle effects change only what they should', shotBendMul(fin) > 1 && shotErrorMul(fin, { shotType: 'curve' }) < 1 && shotErrorMul(pw, { shotType: 'power' }) < 1
+    && lowDrivenActive(ld, 'normal') && !lowDrivenActive(ld, 'curve') && passSpeedMul({ playstyles: ['pinged'] }, { ground: true }) > 1
+    && gkReachBonus({ playstyles: ['farreach'] }) > 0 && blockChance({ playstyles: ['block'] }) > 0 && tackleChanceBonus({ playstyles: ['slidetackle'] }, 'slide') > 0);
+
+  // Traits reach the live engine for your star striker only.
+  const withStar = (traits, mutate = (l) => l) => {
+    const t = team('bayern');
+    const i = t.players.findIndex((p) => p.role === 'FWD' && p.slot === 0);
+    t.players[i] = mutate({ ...t.players[i], ...traits });
+    return new MatchEngine({ userTeam: t, oppTeam: team('man-utd'), minutes: 4, difficultyId: 'pro', difficulty: DIFFICULTIES.pro, preset: 'authentic', userControl: 'team', userIsHome: true, seed: 12 });
+  };
+  const base = withStar({});
+  const starBase = base.players.find((p) => p.userChar);
+  const finesseEng = withStar({ playstyles: ['finesse'] });
+  const starFin = finesseEng.players.find((p) => p.userChar);
+  check('PlayStyles and Personality go on exactly one character', base.players.filter((p) => p.userChar).length === 1 && starBase.userStar
+    && finesseEng.players.filter((p) => p.userChar).length === 1 && finesseEng.players.filter((p) => p.playstyles.length).length === 1 && starFin.playstyles.includes('finesse'));
+  const curveShot = (eng, p) => {
+    eng.phase = 'play'; eng.ball.owner = p; eng.ball.inPass = false; p.x = 0; p.z = 20; p.controlUntil = 0;
+    eng.shoot(p, 0.7, 0, false, { shotType: 'curve' });
+    return Math.abs(eng.ball.curve);
+  };
+  base.rng = () => 0.5; finesseEng.rng = () => 0.5;
+  const cBase = curveShot(base, starBase);
+  const cFin = curveShot(finesseEng, starFin);
+  check('Finesse Shot bends the ball more in a live match', cFin > cBase * 1.1 && cBase > 0, `curve ${cBase.toFixed(2)} -> ${cFin.toFixed(2)}`);
+  // Personality: Maverick shoots better, Heartbeat lifts his team-mates, Virtuoso has more stamina.
+  const mavBase = withStar({}).players.find((p) => p.userChar);
+  const mav = withStar({ personality: 'maverick' }).players.find((p) => p.userChar);
+  check('Maverick adds shooting, dribbling and pace', mav.attrs.shooting >= mavBase.attrs.shooting + 5 && mav.attrs.dribbling > mavBase.attrs.dribbling && mav.attrs.pace > mavBase.attrs.pace,
+    `shooting ${mavBase.attrs.shooting} -> ${mav.attrs.shooting}`);
+  const hbTeam = withStar({ personality: 'heartbeat' });
+  const mate = hbTeam.players.find((p) => p.teamIndex === 0 && !p.userChar && p.role === 'MID');
+  const mateBase = base.players.find((p) => p.id === mate.id);
+  check('Heartbeat gives every team-mate +2', mate.attrs.passing === mateBase.attrs.passing + 2 && mate.attrs.defending === mateBase.attrs.defending + 2,
+    `passing ${mateBase.attrs.passing} -> ${mate.attrs.passing}`);
+  const virt = withStar({ personality: 'virtuoso' }).players.find((p) => p.userChar);
+  check('Virtuoso adds stamina and work rate', virt.staminaMax === starBase.staminaMax + 15 && staminaDrainMul(virt) < 1 && moveSpeedMul(virt, { sprinting: true }) > 1,
+    `staminaMax ${starBase.staminaMax} -> ${virt.staminaMax}`);
+}
+
+// 15. Goalkeeper mode: the active player is the keeper, the dive follows the save stick.
+{
+  const t = team('liverpool');
+  const gi = t.players.findIndex((p) => p.role === 'GK');
+  t.players[gi] = { ...t.players[gi], personality: 'virtuoso', playstyles: ['farreach', 'footwork'] };
+  const eng = new MatchEngine({
+    userTeam: t, oppTeam: team('man-utd'), minutes: 4, difficultyId: 'pro', difficulty: DIFFICULTIES.pro,
+    preset: 'competitive', userControl: 'gk', userIsHome: true, seed: 21,
+  });
+  eng.phase = 'play';
+  const gk = eng.teams[0].gk;
+  check('Goalkeeper mode controls only your keeper', eng.userControl === 'gk' && eng.activePlayer() === gk && gk.userChar && !gk.userStar
+    && eng.players.filter((p) => p.userChar).length === 1 && gk.playstyles.includes('farreach') && gk.personality === 'virtuoso');
+  // Save stick: a push to screen right dives to world -x; pushing up adds height.
+  const empty = { mx: 0, mz: 0, pass: false, through: false, shootHeld: false, shootDown: false, shootUp: false, switchPlayer: false };
+  eng.handleUserActions({ ...empty, dive: { x: 1, y: 0, wx: -1, wz: 0, mag: 1 } }, 1 / 60);
+  check('save stick starts a dive in its direction', gk.diveTimer > 0 && gk.diveDirX < -0.9 && gk.divePower === 1,
+    `timer=${gk.diveTimer.toFixed(2)} dir=${gk.diveDirX.toFixed(2)}`);
+  eng.step(1 / 60, { ...empty, dive: { x: 1, y: 0, wx: -1, wz: 0, mag: 1 } });
+  check('dive carries the keeper towards the ball side', gk.x < -0.05, `x=${gk.x.toFixed(2)}`);
+  // A standing keeper cannot reach a shot into the corner; a dive in that direction saves it.
+  const shot = (e) => {
+    const k = e.teams[0].gk;
+    k.x = 0; k.z = -31.4; k.diveTimer = 0; k.divePower = 0; k.diveUp = 0; k.stunTimer = 0; k.kickTimer = 0;
+    e.ball.owner = null; e.ball.isShot = true; e.ball.shotSeq = 77; e.ball.lastSavedSeq = null; e.ball.shotTeam = 1; e.ball.shotBy = e.teams[1].outfield[0].id;
+    e.ball.x = -2.0; e.ball.y = 0.5; e.ball.z = -30.2; e.ball.vx = 0; e.ball.vz = -10; e.ball.vy = 0.4; e.ball.curve = 0; e.ball.shotRange = 14;
+    e.blockSeq = null;
+  };
+  const standEng = new MatchEngine({ userTeam: team('liverpool'), oppTeam: team('man-utd'), minutes: 4, difficultyId: 'pro', difficulty: DIFFICULTIES.pro, preset: 'competitive', userControl: 'gk', userIsHome: true, seed: 21 });
+  standEng.phase = 'play';
+  shot(standEng);
+  standEng.checkGoalkeeperSaves();
+  const standGk = standEng.teams[0].gk;
+  // Without a dive the reach is short: the stubbed corner shot is out of reach... unless the keeper has the traits, so use a plain keeper here.
+  const standSaved = standGk.stats.saves;
+  shot(eng);
+  // The save stick is pushed to the ball side: the keeper is diving right as the shot arrives.
+  gk.diveTimer = 0.4; gk.divePower = 1; gk.diveDirX = -1; gk.diveDirZ = 0; gk.diveUp = 0;
+  eng.rng = () => 0.01;
+  eng.checkGoalkeeperSaves();
+  check('a dive towards the ball turns a corner shot into a save', standSaved === 0 && gk.stats.saves === 1 && eng.ball.owner === gk,
+    `standing saves=${standSaved}, diving saves=${gk.stats.saves}`);
+  // Distribution: PASS rolls it to a team-mate, SHOOT/F punts it clear.
+  eng.giveBall(gk, 'save');
+  eng.handleUserActions({ ...empty, pass: true }, 1 / 60);
+  const passed = eng.ball.inPass && eng.ball.passTeam === 0 && eng.ball.passFromId === gk.id && eng.ball.owner === null;
+  let receiver = null;
+  for (let i = 0; i < 150 && !receiver; i++) {
+    eng.step(1 / 60, empty);
+    if (eng.ball.owner && eng.ball.owner.teamIndex === 0) receiver = eng.ball.owner;
+  }
+  check('keeper PASS rolls the ball to a team-mate', passed && !!receiver && receiver !== gk, `receiver=${receiver?.name ?? 'none'}`);
+  const gk2 = eng.teams[0].gk;
+  eng.setPiece = null; eng.giveBall(gk2, 'save');
+  eng.handleUserActions({ ...empty, shootDown: true }, 1 / 60);
+  check('keeper punt clears the ball downfield', eng.ball.owner === null && Math.abs(eng.ball.vz) > 8, `vz=${eng.ball.vz.toFixed(1)}`);
+}
+
+// 16. Goalkeeper career: GK position, mix of clean sheets, stronger opponents only live.
+{
+  check('Goalkeeper is a career position', POSITIONS.GK?.role === 'GK' && POSITION_ORDER.includes('GK') && POSITIONS.GK.targetContributions === 4);
+  const st = createCareerState({ name: 'Kai Glove', position: 'GK', originId: 'dockyard', styleId: 'press', clubId: 'liverpool', seed: 5 });
+  check('Goalkeeper career starts with your keeper in goal', st.pro.role === 'GK' && st.pro.position === 'GK' && [1, 13, 22, 31, 40].includes(st.pro.number),
+    `number=${st.pro.number} ovr=${st.pro.ovr}`);
+  const setup = getCareerMatchSetup(st);
+  const proInLineup = setup.userLineup.find((p) => p.isPro);
+  check('career lineup puts your pro in the goalkeeper slot', proInLineup?.role === 'GK' && setup.userLineup.filter((p) => p.role === 'GK').length === 1);
+  const plainOpp = buildClubLineup(setup.info.oppId);
+  check('simulated career matches use the normal opponent lineup (no boost)',
+    setup.oppLineup.every((p, i) => p.attrs.defending === plainOpp[i].attrs.defending && p.attrs.shooting === plainOpp[i].attrs.shooting));
+  const boosted = boostLineup(setup.oppLineup, 8);
+  check('boostLineup raises every opponent attribute by 8 for live matches', boosted.every((p, i) => p.attrs.defending === Math.min(99, setup.oppLineup[i].attrs.defending + 8)
+    && p.attrs.shooting === Math.min(99, setup.oppLineup[i].attrs.shooting + 8)));
+  const sim = simulateCareerMatch(st);
+  check('Goalkeeper sim gives a keeper rating from goals conceded', sim?.pro && sim.pro.rating >= 5.3 && sim.pro.rating <= 9.5 && sim.pro.goals === 0 && sim.pro.assists === 0,
+    `gf=${sim?.gf} ga=${sim?.ga} rating=${sim?.pro?.rating}`);
+  const rev = finalizeCareerRound(st, sim);
+  check('clean sheet is counted for a goalkeeper', st.stats.cleanSheets === (sim.ga === 0 ? 1 : 0) && (sim.ga !== 0 || contributionCount(st) === 1) && rev.seasonAvg > 5,
+    `ga=${sim.ga} cleanSheets=${st.stats.cleanSheets}`);
 }
 
 console.log(failed ? `FAILED ${failed}` : 'ALL FEATURE CHECKS PASSED');

@@ -2,9 +2,15 @@
 // Methods are mixed into MatchEngine.prototype by match.js.
 
 import {
-  FIELD, clamp, dist2, baseSpeed, staminaFactor, laneStats, norm2,
+  FIELD, clamp, dist2, baseSpeed, staminaFactor, laneStats, norm2, isUserChar,
 } from './match-helpers.js';
 import { TIMED_ZONE, SHOT_TYPES } from '../data/gameplay.js';
+import {
+  shotErrorMul, shotSpeedMul, shotBendMul, lowDrivenActive,
+  passErrorMul, passSpeedMul, tackleChanceBonus, foulChanceMul, stealResistMul,
+  moveSpeedMul, controlHoldBonus, wantsThrowIn,
+  gkDiveSpeedMul, gkMoveMul, gkHoldTimeMul,
+} from './trait-effects.js';
 
 export default {
   // -----------------------------------------------------------------------
@@ -13,13 +19,17 @@ export default {
 
   handleUserActions(input, dt) {
     const p = this.activePlayer();
-    if (!p) return;
+    if (!p || p.sentOff) return;
+    // Goalkeeper mode: only the keeper, with the save stick and distribution.
+    if (this.userControl === 'gk') { this.gkUserActions(p, input, dt); return; }
     if (p.stunTimer > 0) { this.userCharge = 0; this.userShootArmed = false; return; }
 
     if (input.switchPlayer && this.userControl === 'team') this.manualSwitch();
 
     const hasBall = this.ball.owner === p;
     const possTeam = this.getPossTeam();
+    // During a penalty only the taker may act, and only to shoot.
+    const penaltyLock = this.setPiece?.type === 'penalty';
 
     if (hasBall) {
       // Only a shoot press that started while this player had the ball can
@@ -41,9 +51,9 @@ export default {
           this.userCharge = 0;
           this.shoot(p, charge, input.mx, false, { timed, shotType });
         }
-      } else if (input.through) {
+      } else if (!penaltyLock && input.through) {
         this.userThroughPass(p, input);
-      } else if (input.pass) {
+      } else if (!penaltyLock && input.pass) {
         this.userPass(p, input);
       }
       return;
@@ -51,6 +61,7 @@ export default {
 
     this.userCharge = 0;
     this.userShootArmed = false;
+    if (penaltyLock) return;
     const defending = possTeam !== 0;
 
     if (input.shootDown && defending) {
@@ -67,6 +78,7 @@ export default {
 
   userControlPlayer(p, dt, input) {
     const hasBall = this.ball.owner === p;
+    if (p.isGK && this.userControl === 'gk') { this.userGkMove(p, dt, input); return; }
     if (p.stunTimer > 0) {
       p.vx = 0; p.vz = 0; p.sprinting = false;
       return;
@@ -90,7 +102,7 @@ export default {
     if (mx !== 0 || mz !== 0) {
       const n = norm2(mx, mz);
       const sprint = !!input.sprint && p.stamina > 2;
-      let sp = baseSpeed(p) * staminaFactor(p) * (hasBall ? 0.94 : 1.0);
+      let sp = baseSpeed(p) * staminaFactor(p) * (hasBall ? 0.94 : 1.0) * moveSpeedMul(p, { hasBall, sprinting: sprint });
       if (sprint) sp *= 1.24;
       p.vx = n.x * sp;
       p.vz = n.z * sp;
@@ -102,6 +114,101 @@ export default {
       p.vx *= damp;
       p.vz *= damp;
       p.sprinting = false;
+    }
+  },
+
+  // -----------------------------------------------------------------------
+  // Goalkeeper mode: user-controlled keeper
+  // -----------------------------------------------------------------------
+
+  /** With the ball: PASS rolls it to the best team-mate, SHOOT/THRU punts it clear. */
+  gkUserActions(gk, input, dt) {
+    const b = this.ball;
+    if (gk.sentOff) return;
+    if (b.owner === gk) {
+      if (input.switchPlayer) { /* nothing to switch */ }
+      if (input.pass || input.through) {
+        const target = this.chooseGkPassTarget(gk);
+        if (target) {
+          const d = dist2(gk.x, gk.z, target.x, target.z);
+          this.passTo(gk, target, { lofted: d > 18 });
+        } else {
+          this.clearBall(gk);
+        }
+      } else if (input.shootDown || input.shootUp) {
+        this.clearBall(gk);
+      }
+      return;
+    }
+    // The right stick (or arrow keys) sets the dive direction for the save.
+    const dv = input.dive;
+    if (dv && dv.mag > 0.25 && gk.diveTimer <= 0 && gk.stunTimer <= 0 && gk.tackleCooldown <= 0.15) {
+      this.startGkDive(gk, dv);
+    }
+  },
+
+  startGkDive(gk, dv) {
+    let wx = dv.wx ?? 0;
+    let wz = dv.wz ?? 0;
+    const l = Math.hypot(wx, wz);
+    if (l < 0.01) return;
+    const power = clamp(dv.mag ?? 1, 0.35, 1);
+    gk.diveTimer = 0.42;
+    gk.divePower = power;
+    gk.diveDirX = wx / l;
+    gk.diveDirZ = wz / l;
+    gk.diveUp = clamp(dv.y ?? 0, 0, 1);
+    gk.dirX = gk.diveDirX; gk.dirZ = gk.diveDirZ;
+    gk.sprinting = false;
+    gk.tackleCooldown = 0.5;
+    this.emit({ type: 'dive', playerId: gk.id, team: gk.teamIndex });
+  },
+
+  userGkMove(gk, dt, input) {
+    const dir = gk.attackDir;
+    const ownGoalZ = -dir * FIELD.halfL;
+    const hasBall = this.ball.owner === gk;
+    if (gk.stunTimer > 0) { gk.vx = 0; gk.vz = 0; gk.sprinting = false; return; }
+    if (gk.diveTimer > 0) {
+      const sp = (5.5 + (gk.divePower ?? 0) * 6.5) * gkDiveSpeedMul(gk);
+      gk.vx = gk.diveDirX * sp;
+      gk.vz = gk.diveDirZ * sp * 0.45;
+      gk.sprinting = false;
+    } else if (Math.hypot(input.mx, input.mz) > 0.01) {
+      const n = norm2(input.mx, input.mz);
+      const sprint = !!input.sprint && !hasBall && gk.stamina > 2;
+      let sp = baseSpeed(gk) * staminaFactor(gk) * (hasBall ? 0.55 : 0.95) * gkMoveMul(gk) * moveSpeedMul(gk, { hasBall, sprinting: sprint });
+      if (sprint) sp *= 1.18;
+      gk.vx = n.x * sp;
+      gk.vz = n.z * sp;
+      gk.dirX = n.x; gk.dirZ = n.z;
+      gk.sprinting = sprint;
+    } else {
+      const damp = Math.max(0, 1 - dt * 12);
+      gk.vx *= damp;
+      gk.vz *= damp;
+      gk.sprinting = false;
+    }
+    if (gk.diveTimer <= 0 && Math.hypot(gk.vx, gk.vz) < 0.4) {
+      const dx = this.ball.x - gk.x;
+      const dz = this.ball.z - gk.z;
+      const l = Math.hypot(dx, dz) || 1;
+      gk.dirX = dx / l; gk.dirZ = dz / l;
+    }
+    // Stay inside the penalty area: move along the line, come out for the ball, never past the box.
+    const prog = (gk.z - ownGoalZ) * dir;
+    const clampedProg = clamp(prog, 0.55, FIELD.boxDepth + 1.4);
+    if (clampedProg !== prog) gk.z = ownGoalZ + dir * clampedProg;
+    gk.x = clamp(gk.x, -(FIELD.boxHalfW - 1.0), FIELD.boxHalfW - 1.0);
+    // Do not hold the ball forever: distribute after a short pause.
+    if (hasBall && !this.setPiece && this.time > gk.controlUntil + 3.4 * gkHoldTimeMul(gk)) {
+      const target = this.chooseGkPassTarget(gk);
+      if (target) {
+        const d = dist2(gk.x, gk.z, target.x, target.z);
+        this.passTo(gk, target, { lofted: d > 18 });
+      } else {
+        this.clearBall(gk);
+      }
     }
   },
 
@@ -239,6 +346,8 @@ export default {
 
     const pressure = this.pressureCount(from.teamIndex, from.x, from.z, 2.6);
     const tidy = clamp((from.attrs.passing / 100) * (0.8 + 0.2 * staminaFactor(from)), 0.25, 1);
+    const traited = isUserChar(from);
+    const passCtx = { through, lofted, cross, dist, pressure, ground: !lofted && !cross && !through };
     let errMag;
     if (user) {
       errMag = 0.036 * (1.3 - tidy) * (1 + pressure * 0.32) * (lofted ? 1.28 : 1) * (through ? 1.16 : 1) / this.diff.userAssist;
@@ -246,6 +355,7 @@ export default {
       errMag = 0.072 * (1.3 - tidy) * (1 + pressure * 0.4) * (lofted ? 1.55 : 1) * (through ? 1.22 : 1) * (0.8 + (from.team.style.passRisk ?? 0.7) * 0.35);
       if (from.teamIndex === 1) errMag /= this.diff.aiAccuracy;
     }
+    if (traited) errMag *= passErrorMul(from, passCtx);
     const err = (this.rng() * 2 - 1) * Math.max(0.004, errMag);
     const cs = Math.cos(err);
     const sn = Math.sin(err);
@@ -269,6 +379,9 @@ export default {
     } else {
       speed = clamp(10 + dist * 0.95, 12.5, 27) * aiSpeedMod * presetPass;
       vy = 0;
+    }
+    if (traited) {
+      speed *= passSpeedMul(from, { ...passCtx, throwin: this.setPiece?.type === 'throwin' && this.setPiece.takerId === from.id });
     }
 
     from.stats.passes++;
@@ -347,6 +460,9 @@ export default {
 
     const pressure = this.pressureCount(p.teamIndex, p.x, p.z, 2.4);
     const tidy = clamp((p.attrs.shooting / 100) * (0.8 + 0.2 * staminaFactor(p)), 0.2, 1);
+    const traited = isUserChar(p);
+    const setPieceShot = this.setPiece?.type === 'penalty' || (this.setPiece?.type === 'freekick' && this.setPiece.takerId === p.id);
+    const shotCtx = { shotType, dGoal, charge, pressure, sinceReceive: this.time - (p.receivedAt ?? -10), setPiece: setPieceShot };
     const typeError = shotType === 'power' ? 1.42 : shotType === 'chip' ? 0.86 : shotType === 'curve' ? 1.12 : 1;
     let err = (isAI ? 0.26 : 0.105) * (1.38 - tidy)
       * (1 + pressure * 0.32 + dGoal * 0.017 + (1 - staminaFactor(p)) * 0.6)
@@ -357,6 +473,7 @@ export default {
       err /= this.diff.userAssist;
       if (timed) err *= 0.62; // green timed finish: much tighter spread
     }
+    if (traited) err *= shotErrorMul(p, shotCtx);
 
     // Speed and loft depend on the shot button. Curve shots also bend in the
     // air (lateral acceleration applied by updateBall), starting slightly
@@ -397,10 +514,15 @@ export default {
         vy = dGoal > 19 ? 1.6 + charge * 1.8 : 0.7 + charge * 1.5;
       }
     }
+    if (traited) {
+      speed *= shotSpeedMul(p, shotCtx);
+      // Low Driven Shot: normal and power shots stay low.
+      if (lowDrivenActive(p, shotType)) vy *= 0.4;
+    }
 
     if (shotType === 'curve') {
       const tof = Math.min(1.0, dGoal / Math.max(speed, 8));
-      const bend = clamp(8.5 + charge * 6 + (p.attrs.shooting - 60) * 0.05, 8, 15);
+      const bend = clamp(8.5 + charge * 6 + (p.attrs.shooting - 60) * 0.05, 8, 15) * (traited ? shotBendMul(p) : 1);
       // Bend away from the keeper when possible, so the ball curls past him.
       let side = Math.sign(targetX) || 1;
       if (gk) {
@@ -464,6 +586,8 @@ export default {
     b.pickupLockUntil = this.time + 0.5;
     b.lastTouchTeam = p.teamIndex;
     b.lastTouchId = p.id;
+    // A penalty ends the moment the kick is struck.
+    if (this.setPiece?.type === 'penalty') { this.setPiece = null; this.penalty = null; }
 
     this.teamInPossession = p.teamIndex;
     this.userCharge = 0;
@@ -579,7 +703,9 @@ export default {
       let chance = base + (p.attrs.defending - owner.attrs.dribbling) * 0.006 + styleBonus
         + (this.preset?.manualTackle ?? 0) + (this.diff.userAssist - 1) * 0.12;
       if (owner.isPro) chance *= 0.92;
-      chance = clamp(chance, 0.25, 0.93);
+      chance += tackleChanceBonus(p, kind);
+      chance *= stealResistMul(owner, this.pressureCount(owner.teamIndex, owner.x, owner.z, 2.6));
+      chance = clamp(chance, 0.25, 0.95);
       if (kind === 'slide') p.slideResolved = true; else p.lungeResolved = true;
       if (this.rng() < chance) {
         if (kind === 'slide') {
@@ -590,9 +716,13 @@ export default {
           p.lungeTimer = 0;
         }
         this.stealBall(p, owner, kind);
-      } else if (kind === 'lunge') {
-        p.lungeTimer = Math.min(p.lungeTimer, 0.08);
-        p.tackleCooldown += 0.3;
+      } else {
+        // Mistimed challenge: the referee may see a foul.
+        if (kind === 'lunge') {
+          p.lungeTimer = Math.min(p.lungeTimer, 0.08);
+          p.tackleCooldown += 0.3;
+        }
+        this.maybeFoul(p, owner, kind);
       }
     };
 
@@ -603,10 +733,11 @@ export default {
   resolveAITackles() {
     const owner = this.ball.owner;
     if (!owner || owner.isGK) return;
+    if (this.setPiece?.type === 'penalty') return;
     const oppTeam = this.teams[1 - owner.teamIndex];
     const userActive = this.userControl !== 'ai' ? this.activePlayer() : null;
     for (const p of oppTeam.outfield) {
-      if (p === userActive) continue;
+      if (p === userActive || p.sentOff) continue;
       if (p.tackleCooldown > 0 || p.stunTimer > 0 || p.lungeTimer > 0 || p.slideTimer > 0) continue;
       if (this.time < owner.controlUntil) continue;
       const d = dist2(p.x, p.z, this.ball.x, this.ball.z);
@@ -616,13 +747,209 @@ export default {
       chance *= this.preset?.aiAutoTackle ?? 1;
       if (oppTeam.index === 1) chance += 0.035 * (this.diff.aiPress - 1);
       if (owner.isPro) chance *= 0.9;
-      chance = clamp(chance, 0.06, 0.5);
-      if (this.rng() < chance) {
-        this.stealBall(p, owner, 'tackle');
+      chance *= stealResistMul(owner, this.pressureCount(owner.teamIndex, owner.x, owner.z, 2.6));
+      chance += tackleChanceBonus(p, 'tackle');
+      // Defenders and midfielders sometimes go to ground: a slide wins the ball
+      // more often but also gives away more fouls.
+      const slide = p.role !== 'FWD' && this.rng() < 0.18;
+      if (slide) chance += 0.08;
+      chance = clamp(chance, 0.06, 0.55);
+      if (p.kickTimer <= 0 && this.rng() < chance) {
+        if (slide) {
+          const dx = owner.x - p.x; const dz = owner.z - p.z; const l = Math.hypot(dx, dz) || 1;
+          p.slideTimer = 0.32; p.slideSucceeded = true; p.slideDirX = dx / l; p.slideDirZ = dz / l;
+        }
+        this.stealBall(p, owner, slide ? 'slide' : 'tackle');
         return;
       }
       p.kickTimer = 0.12;
+      if (slide) {
+        // Went to ground and missed: a chance of a foul.
+        const dx = owner.x - p.x; const dz = owner.z - p.z; const l = Math.hypot(dx, dz) || 1;
+        p.slideDirX = dx / l; p.slideDirZ = dz / l;
+        p.slideTimer = 0.4; p.slideSucceeded = false; p.stunTimer = Math.max(p.stunTimer, 0.5);
+        if (this.maybeFoul(p, owner, 'slide')) return;
+      } else {
+        this.maybeFoul(p, owner, 'tackle');
+      }
     }
+  },
+
+  // -----------------------------------------------------------------------
+  // Fouls and cards
+  // -----------------------------------------------------------------------
+
+  /** Roll for a foul on a mistimed challenge. Returns true when the whistle goes. */
+  maybeFoul(tackler, victim, kind = 'tackle') {
+    if (!tackler || !victim || this.phase !== 'play') return false;
+    if (this.time < (this.foulCooldown ?? 0)) return false;
+    if (tackler.sentOff || victim.sentOff || tackler === victim) return false;
+    if (tackler.teamIndex === victim.teamIndex || tackler.isGK) return false;
+    if (this.setPiece?.type === 'penalty') return false;
+    if (dist2(tackler.x, tackler.z, victim.x, victim.z) > 3.0) return false;
+    const base = kind === 'slide' ? 0.26 : kind === 'lunge' ? 0.11 : 0.045;
+    let prob = base * foulChanceMul(tackler, kind);
+    if ((tackler.team.style.press ?? 1) >= 1.2) prob += 0.03;
+    prob = clamp(prob, 0, 0.6);
+    if (this.rng() >= prob) return false;
+    this.commitFoul(tackler, victim, kind);
+    return true;
+  },
+
+  /** Whistle: decide the card, send the player off if needed, and restart play. */
+  commitFoul(fouler, victim, kind = 'tackle') {
+    if (!fouler || !victim || this.phase !== 'play') return null;
+    if (fouler.sentOff || fouler.teamIndex === victim.teamIndex) return null;
+    const attackDir = fouler.team.attackDir;
+    const ownGoalZ = -attackDir * FIELD.halfL;
+    // Distance of the victim from the fouler's own goal line (0 = on the line, 64 = other goal).
+    const goalDist = (victim.z - ownGoalZ) * attackDir;
+    const inBox = goalDist < FIELD.boxDepth && Math.abs(victim.x) < FIELD.boxHalfW;
+    // Last man: no other defender (besides the fouler and the keeper) is goalside of the carrier.
+    let lastMan = true;
+    for (const q of fouler.team.outfield) {
+      if (q === fouler || q.sentOff) continue;
+      if ((q.z - ownGoalZ) * attackDir < goalDist + 1.0) { lastMan = false; break; }
+    }
+    // Through on goal: a last-man foul outside the box, with the goal in sight.
+    const throughOnGoal = lastMan && goalDist > FIELD.boxDepth && goalDist < 34;
+
+    let card = null;
+    if (!fouler.isGK) {
+      const r = this.rng();
+      if (throughOnGoal && !inBox && kind !== 'tackle' && r < 0.45) card = 'red';
+      else if (kind === 'slide' && r > 0.985) card = 'red';
+      else if (r < (inBox ? 0.32 : kind === 'slide' ? 0.34 : 0.18)) card = (fouler.yellow ?? 0) >= 1 ? 'second-yellow' : 'yellow';
+    }
+    const sentOffNow = card === 'red' || card === 'second-yellow';
+
+    fouler.stats.fouls = (fouler.stats.fouls ?? 0) + 1;
+    fouler.team.stats.fouls++;
+    fouler.lungeTimer = 0; fouler.slideTimer = 0; fouler.lungeResolved = true; fouler.slideResolved = true;
+    if (card === 'yellow') {
+      fouler.yellow = (fouler.yellow ?? 0) + 1;
+      fouler.team.stats.yellow++;
+      this.cards.push({ team: fouler.teamIndex, playerId: fouler.id, playerName: fouler.name, card: 'yellow', minute: this.getMinute() });
+    } else if (sentOffNow) {
+      fouler.sentOff = true;
+      fouler.sentOffX = fouler.x; fouler.sentOffZ = fouler.z;
+      if (card === 'second-yellow') fouler.yellow = (fouler.yellow ?? 0) + 1;
+      fouler.team.stats.red++;
+      fouler.team.outfield = fouler.team.outfield.filter((q) => q !== fouler);
+      this.cards.push({ team: fouler.teamIndex, playerId: fouler.id, playerName: fouler.name, card: 'red', second: card === 'second-yellow', minute: this.getMinute() });
+      this.lastSentOff = { id: fouler.id, playerName: fouler.name, team: fouler.teamIndex, second: card === 'second-yellow', minute: this.getMinute() };
+    }
+
+    // Stop play and clear every ball state before the restart.
+    const b = this.ball;
+    b.owner = null; b.inPass = false; b.isShot = false;
+    b.passTeam = null; b.passTargetId = null; b.passFromId = null; b.passKind = null;
+    b.shotBy = null; b.shotTeam = null; b.assistCandidate = null;
+    b.pickupLockId = null; b.curve = 0; b.vx = 0; b.vy = 0; b.vz = 0;
+    this.lastCompletedPass = null;
+    this.userCharge = 0; this.userShootArmed = false; this.forcePass = null;
+    this.foulCooldown = this.time + 0.8;
+    this.teamInPossession = 1 - fouler.teamIndex;
+
+    const ev = {
+      type: 'foul', team: fouler.teamIndex, playerId: fouler.id, playerName: fouler.name,
+      victimId: victim.id, victimName: victim.name, card, second: card === 'second-yellow', sentOff: sentOffNow,
+      inBox, penalty: inBox, kind, minute: this.getMinute(), score: [this.teams[0].score, this.teams[1].score],
+    };
+    this.emit(ev);
+    if (inBox) this.restartPenalty(1 - fouler.teamIndex);
+    else this.restartFreeKick(1 - fouler.teamIndex, victim.x, victim.z, victim.id);
+    this.updateActiveSelection(true);
+    return ev;
+  },
+
+  /** Free kick to `teamIndex` at (x, z): taker gets the ball and opponents retreat 4.2 m. */
+  restartFreeKick(teamIndex, x, z, preferredId = null) {
+    const t = this.teams[teamIndex];
+    const halfW = FIELD.halfW; const halfL = FIELD.halfL;
+    const dir = t.attackDir;
+    const sx = clamp(x, -halfW + 2.0, halfW - 2.0);
+    const sz = clamp(z, -halfL + 3.0, halfL - 3.0);
+    let taker = preferredId ? t.outfield.find((p) => p.id === preferredId && !p.sentOff) : null;
+    if (!taker) {
+      let bd = Infinity;
+      for (const p of t.outfield) {
+        const d = Math.hypot(p.x - sx, p.z - sz);
+        if (d < bd) { bd = d; taker = p; }
+      }
+    }
+    if (!taker) return;
+    for (const o of this.teams[1 - teamIndex].outfield) {
+      if (o.sentOff) continue;
+      const dx = o.x - sx; const dz = o.z - sz; const d = Math.hypot(dx, dz) || 1;
+      if (d < 4.2) {
+        const push = 4.2 - d;
+        o.x = clamp(o.x + (dx / d) * push, -halfW + 1, halfW - 1);
+        o.z = clamp(o.z + (dz / d) * push, -halfL + 1, halfL - 1);
+      }
+    }
+    this.placeBall(sx, sz);
+    taker.x = clamp(sx, -halfW + 1, halfW - 1);
+    taker.z = clamp(sz - dir * 1.15, -halfL + 1.1, halfL - 1.1);
+    taker.vx = 0; taker.vz = 0;
+    taker.dirX = 0; taker.dirZ = dir;
+    taker.kickTimer = 0; taker.lungeTimer = 0; taker.slideTimer = 0; taker.stunTimer = 0;
+    this.giveBall(taker, 'freekick');
+    taker.controlUntil = this.time + 0.35;
+    taker.decisionTimer = 0.22;
+    this.setPiece = { type: 'freekick', team: teamIndex, takerId: taker.id, until: this.time + 2.8 };
+    this.emit({ type: 'freekick', team: teamIndex, takerId: taker.id });
+  },
+
+  _pickPenaltyTaker(attTeam) {
+    const t = this.teams[attTeam];
+    let best = null;
+    let bd = -Infinity;
+    for (const p of t.outfield) {
+      if (p.sentOff) continue;
+      // Your character takes it when he is on the pitch; otherwise the best finisher.
+      const score = (p.attrs.shooting ?? 50) + (isUserChar(p) ? 100 : 0);
+      if (score > bd) { bd = score; best = p; }
+    }
+    return best;
+  },
+
+  /** Penalty kick to `attTeam`: taker and keeper at the spot, everyone else outside the box. */
+  restartPenalty(attTeam) {
+    const t = this.teams[attTeam];
+    const dir = t.attackDir;
+    const oppGoalZ = dir * FIELD.halfL;
+    const spotZ = oppGoalZ - dir * 7.2;
+    const taker = this._pickPenaltyTaker(attTeam);
+    this.placeBall(0, spotZ);
+    // Push every other outfield player outside the penalty box.
+    let slot = 0;
+    for (const team of this.teams) {
+      for (const p of team.players) {
+        if (p.sentOff || p.isGK || p === taker) continue;
+        p.vx = 0; p.vz = 0; p.sprinting = false;
+        p.lungeTimer = 0; p.slideTimer = 0; p.stunTimer = 0; p.kickTimer = 0;
+        p.x = clamp(-12 + (slot % 7) * 4, -FIELD.boxHalfW + 1, FIELD.boxHalfW - 1);
+        p.z = clamp(oppGoalZ - dir * (FIELD.boxDepth + 2.4 + Math.floor(slot / 7) * 2.4), -FIELD.halfL + 1.5, FIELD.halfL - 1.5);
+        slot++;
+      }
+    }
+    const gk = this.teams[1 - attTeam].gk;
+    if (gk) {
+      gk.x = 0; gk.z = oppGoalZ - dir * 0.55;
+      gk.vx = 0; gk.vz = 0; gk.diveTimer = 0; gk.dirX = 0; gk.dirZ = -dir;
+    }
+    if (!taker) return;
+    taker.x = 0; taker.z = spotZ - dir * 1.25;
+    taker.vx = 0; taker.vz = 0;
+    taker.dirX = 0; taker.dirZ = dir;
+    taker.kickTimer = 0; taker.lungeTimer = 0; taker.slideTimer = 0; taker.stunTimer = 0;
+    this.giveBall(taker, 'penalty');
+    taker.controlUntil = this.time + 0.5;
+    taker.decisionTimer = 0.3;
+    this.setPiece = { type: 'penalty', team: attTeam, takerId: taker.id, until: this.time + 9, takeAt: this.time + 0.95, spotX: 0, spotZ };
+    this.penalty = { team: attTeam, takerId: taker.id };
+    this.emit({ type: 'penalty', team: attTeam, takerId: taker.id, takerName: taker.name });
   },
 
   stealBall(p, from, kind) {
@@ -667,7 +994,8 @@ export default {
     b.lastTouchId = p.id;
 
     p.stats.touches++;
-    p.controlUntil = this.time + (p.isGK ? 0.9 : 0.42);
+    p.receivedAt = this.time;
+    p.controlUntil = this.time + (p.isGK ? 0.9 : 0.42 + controlHoldBonus(p));
     p.decisionTimer = 0.12 + this.rng() * 0.22;
     if (p.isGK) p.holdTimer = 0.9;
 

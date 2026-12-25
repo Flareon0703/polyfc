@@ -4,7 +4,7 @@ import {
   CLUBS, CLUB_LIST, getRivalryBetween, getClubRivalry, prestigeStars,
 } from '../data/clubs.js';
 import { PLAYSTYLES, STYLE_ORDER, styleEdge } from '../data/playstyles.js';
-import { POSITIONS, POSITION_ORDER, ORIGINS, ORIGIN_ORDER } from '../data/origins.js';
+import { POSITIONS, POSITION_ORDER, ORIGINS, ORIGIN_ORDER, targetLabel } from '../data/origins.js';
 import {
   ATTRIBUTE_KEYS, ATTRIBUTE_LABELS, getPlayerById,
 } from '../data/players.js';
@@ -14,7 +14,7 @@ import {
 import {
   CAREER_ROUNDS, CAREER_FAME_MAX, BALLON_DOR, ballonDorWatch, getOrigin, getRivalPlayer, getRivalClubId,
   getCareerNextInfo, getCareerTable, getCareerRoundResults, getProMarketValue, getStyleLevel,
-  nextStyleLevel, seasonAvg, careerAvg, rivalSeasonAvg, rivalCareerAvg, STYLE_LEVELS,
+  nextStyleLevel, seasonAvg, careerAvg, rivalSeasonAvg, rivalCareerAvg, STYLE_LEVELS, contributionCount,
 } from '../engine/career.js';
 import {
   NATIONAL_MIN_OVR, nationalFinishLabel, nextTournamentInfo, tournamentName,
@@ -89,7 +89,7 @@ export function careerSetupScreen(app) {
             <button class="btn btn-ghost" data-action="car-random-name">${icon('refresh', 15)} Random name</button>
           </div>
           <div class="panel-head" style="margin-top:20px"><h2>${icon('target', 18)} Position</h2></div>
-          <div class="pick-grid four">
+          <div class="pick-grid five">
             ${POSITION_ORDER.map((id) => {
               const p = POSITIONS[id];
               const top = ['pace', 'shooting', 'passing', 'dribbling', 'defending', 'physical']
@@ -212,7 +212,7 @@ export function careerSetupScreen(app) {
           ${club.id === origin.homeClub ? `<div class="info-box lime">${icon('home', 15)} <b>Hometown hero:</b> you grew up dreaming of ${esc(club.stadium)}. The fans already know your name.</div>` : ''}
           ${replacing ? `<div class="warn-box">${icon('info', 15)} Signing here replaces your current ${esc(CLUBS[app.save.career.pro.clubId]?.shortName ?? '')} player career.</div>` : ''}
           <button class="btn btn-lime btn-xl btn-block" data-action="start-career" data-live="start" ${nameOk ? '' : 'disabled'}>${icon('play', 18)} Sign for ${esc(club.shortName)} & begin</button>
-          <p class="pp-foot">Season target: ${POSITIONS[d.position].targetContributions}+ goal contributions and a 7.0 average rating. Ballon d'Or contender at 89+ OVR with a great season.</p>
+          <p class="pp-foot">Season target: ${POSITIONS[d.position].targetContributions}+ ${targetLabel(d.position).toLowerCase()} and a 7.0 average rating.${d.position === 'GK' ? ' In live Goalkeeper career matches the opponents are much stronger than your team — simulate a match for an even contest.' : ''} Ballon d'Or contender at 89+ OVR with a great season.</p>
         </div>
       </aside>
     </div>
@@ -373,7 +373,7 @@ function carOverview(app, state) {
   const nextLv = nextStyleLevel(dev.styleXP);
   const avg = seasonAvg(state);
   const last = state.lastReview && state.lastReview.season === state.season ? state.lastReview : null;
-  const contrib = state.stats.goals + state.stats.assists;
+  const contrib = contributionCount(state);
   const target = state.seasonTarget;
   const contribPct = Math.min(100, (contrib / Math.max(1, target.contributions)) * 100);
   const ratingPct = Math.min(100, (avg / Math.max(0.1, target.rating)) * 100);
@@ -400,7 +400,7 @@ function carOverview(app, state) {
 
   const targetCard = `<section class="panel expect-card">
     <div class="panel-head"><h2>${icon('target', 18)} Season target</h2><span class="panel-hint">${state.stats.apps} of ${CAREER_ROUNDS} matches played</span></div>
-    <div class="target-row"><div class="target-label"><span>Goal contributions</span><b>${contrib} / ${target.contributions}</b></div>${bar(contribPct, { tone: 'lime' })}</div>
+    <div class="target-row"><div class="target-label"><span>${targetLabel(pro.position)}</span><b>${contrib} / ${target.contributions}</b></div>${bar(contribPct, { tone: 'lime' })}</div>
     <div class="target-row"><div class="target-label"><span>Average rating</span><b>${avg.toFixed(2)} / ${target.rating.toFixed(1)}</b></div>${bar(ratingPct, { tone: 'cyan' })}</div>
     <p class="target-note">${contrib >= target.contributions && avg >= target.rating && state.stats.apps > 0 ? `${icon('check', 13)} Target met — keep it going to raise your potential.` : 'Meet both targets at the end of the season for bonus attribute points, reputation and fan love.'}</p>
     ${last ? `<div class="last-result">
@@ -857,7 +857,7 @@ export function careerSeasonBody(app, review, { embedded = false } = {}) {
           <div><span>Goals</span><b>${review.stats.goals}</b></div>
           <div><span>Assists</span><b>${review.stats.assists}</b></div>
           <div><span>MOTM</span><b>${review.stats.motm}</b></div>
-          <div><span>Contributions</span><b>${review.contributions} / ${review.target.contributions}</b></div>
+          <div><span>${review.role === 'GK' ? 'Clean sheets' : 'Contributions'}</span><b>${review.contributions} / ${review.target.contributions}</b></div>
           <div><span>Club record</span><b>${review.won}W ${review.drawn}D ${review.lost}L</b></div>
         </div>
         <h3 class="mini-head">${icon('swords', 16)} Rival scoreboard</h3>

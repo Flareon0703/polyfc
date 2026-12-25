@@ -41,9 +41,24 @@ export const POSITIONS = {
     base: { pace: 64, shooting: 42, passing: 58, dribbling: 52, defending: 73, physical: 70 },
     targetContributions: 3,
   },
+  GK: {
+    id: 'GK',
+    label: 'Goalkeeper',
+    role: 'GK',
+    slot: 0,
+    short: 'GK',
+    blurb: 'Guard the goal. Command the box. Start the attack.',
+    base: { pace: 58, shooting: 30, passing: 60, dribbling: 45, defending: 74, physical: 66 },
+    // For a goalkeeper the season target counts clean sheets.
+    targetContributions: 4,
+  },
 };
 
-export const POSITION_ORDER = ['ST', 'W', 'CM', 'DF'];
+export const POSITION_ORDER = ['ST', 'W', 'CM', 'DF', 'GK'];
+// Human-readable label for the target that counts toward the season goal.
+export function targetLabel(position) {
+  return position === 'GK' ? 'Clean sheets' : 'Goal contributions';
+}
 
 export const ORIGINS = {
   dockyard: {

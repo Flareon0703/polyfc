@@ -7,6 +7,7 @@ import { WC_START_AP } from './engine/worldcup.js';
 import { FAME_MAX as CAREER_FAME_MAX } from './engine/national.js';
 import { normalizeCameraSettings } from './data/cameras.js';
 import { normalizeLook } from './data/look.js';
+import { normalizeTraits } from './data/traits.js';
 
 export const SAVE_KEY = 'polyfc-save-v1';
 
@@ -196,6 +197,10 @@ export function defaultSave() {
     worldCup: null,
     settings: { sound: true, matchMinutes: 4, camera: normalizeCameraSettings() },
     look: normalizeLook(),
+    // Your character's Personality and PlayStyles (one character per match).
+    traits: normalizeTraits(),
+    // Goalkeeper mode setup (standalone).
+    gk: { clubId: 'liverpool', oppId: 'man-utd', minutes: 4, difficultyId: 'pro' },
     freeplay: {
       clubId: 'liverpool',
       oppId: 'man-utd',
@@ -226,6 +231,13 @@ export function loadSave() {
     if (typeof out.settings.sound !== 'boolean') out.settings.sound = base.settings.sound;
     out.settings.camera = normalizeCameraSettings(out.settings.camera);
     out.look = normalizeLook(out.look);
+    out.traits = normalizeTraits(out.traits);
+    const gk = { ...base.gk, ...(data.gk && typeof data.gk === 'object' ? data.gk : {}) };
+    if (!CLUBS[gk.clubId]) gk.clubId = base.gk.clubId;
+    if (!CLUBS[gk.oppId] || gk.oppId === gk.clubId) gk.oppId = CLUB_IDS.find((id) => id !== gk.clubId) ?? base.gk.oppId;
+    if (![2, 3, 4, 6].includes(Number(gk.minutes))) gk.minutes = base.gk.minutes;
+    if (!['casual', 'pro', 'legend'].includes(gk.difficultyId)) gk.difficultyId = base.gk.difficultyId;
+    out.gk = gk;
     if (out.freeplay.styleId && typeof out.freeplay.styleId !== 'string') out.freeplay.styleId = null;
     if (![2, 3, 4, 6].includes(Number(out.freeplay.minutes))) out.freeplay.minutes = base.freeplay.minutes;
     if (!['casual', 'pro', 'legend'].includes(out.freeplay.difficultyId)) out.freeplay.difficultyId = base.freeplay.difficultyId;

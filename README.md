@@ -20,6 +20,8 @@ Any static file server works too (for example `npx serve .` or `python -m http.s
 - **Player Career Mode** — build a pro from four origins, each with a three-chapter backstory, an origin trait and a personal rival. Pick your national team in setup (48 nations across 6 continents). Play matches as your pro (or simulate), earn attribute points (AP), upgrade attributes, master your playstyle, make story decisions, chase milestones, win the Ballon d'Or, answer national team call-ups and pick your next club from contract offers at the end of each season. Customise your pro's look — skin tone, hair colour and style, boots, accessory and shirt number — from the shirt button in the top bar.
 - **World Cup** — pick one of 16 national teams, get drawn into one of four seeded groups and lead your nation through three group matchdays, the quarter-finals, the semi-finals and the final. Play or simulate every match. Every match earns attribute points (AP); spend them to make your squad stronger.
 - **Freeplay** — any club against any club, any playstyle, three difficulty levels, 2–6 minute matches and a choice of **Authentic** or **Competitive** gameplay preset. Nothing is saved to a league.
+- **Goalkeeper Mode** — take the gloves for any club. You control only your goalkeeper with a close player camera behind your own goal (not the TV broadcast), a left stick to move him inside the box and a **SAVE stick on the right** that sets the direction you dive: push towards the ball to save, up for high shots, down for low. Your Personality and Goalkeeping PlayStyles (Far Reach, Footwork, Rush Out…) apply to your keeper. With the ball, PASS rolls it out and PUNT (or `F`) clears it long.
+- **Goalkeeper career** — choose Goalkeeper (GK) as your position in Player Career. Live matches are played in Goalkeeper mode, and they are the **only** matches in the game where the opponents are much stronger than your team (+8 to every opponent attribute and Legend difficulty). Simulated matches use the normal teams. The season target for a keeper counts clean sheets.
 
 ## The world
 
@@ -55,7 +57,22 @@ Any static file server works too (for example `npx serve .` or `python -m http.s
 - **Camera settings (FC 26 style)** — pick a camera in **Camera settings** (from the camera button in the top bar, the Freeplay setup screen, or the pause menu in any match). There are eight cameras: **Tele Broadcast** (default), **Broadcast**, **Tactical**, **Co-op**, **Classic**, **Dynamic**, **Pro** (stays close to the player you control) and **End to End** (high behind your goal, following play from end to end). Every camera pans with the ball and zooms in near either penalty box. Switch **Custom Camera Settings** to *Custom* to unlock FC-style sliders: **Height** and **Zoom** (0–20), **Far Side Focus** (0–10, side-on cameras), **Pro Camera Zoom / Speed / Swing** (0–20, Pro camera only), and **Power Shot Zoom** (zoom in a little while you charge a POWER shot). Default mode ignores the sliders and uses the camera's standard values. The pause menu opens the panel beside the live pitch so changes preview at once; *Reset to default* restores the standard values. Settings are saved with the rest of your progress.
 - **Goal celebrations** — on a goal the picture cuts to a low camera on the scorer: he runs for the corner flag, slides on his knees and is mobbed by team-mates while the conceding side slumps, confetti falls from the stands and a broadcast goal card shows the scorer, minute, assist and score. A timed finish pops a PERFECT badge, and shots off the woodwork get their own banner and crowd reaction.
 - **Goal replay** — after the celebration the match cuts to a slow-motion replay of the last three seconds before the ball crossed the line, from a low camera beside the goal. The REPLAY badge shows the scorer and minute; press `Space` (any action key works), tap the pitch or press **Skip** to jump straight to the kickoff. The replay is recorded from normal play at about 30 frames a second, so it is always ready when a goal goes in.
-- **Your player (character customisation)** — open **Customise your character** from the shirt button in the top bar. Pick skin tone, hair colour, hair style (short, buzz, curly, long or bald), boots, an accessory (headband, wristbands or ankle tape) and a shirt number, with a live 3D preview in your team's kit. Your look shows on your pro in Player Career and national matches, and on your team's first forward in Freeplay, Manager and World Cup live matches. Your shirt number shows on your character in every live match and carries into a new career; **Reset look** returns everything, including your pro's number, to the defaults.
+- **Fouls and cards** — mistimed tackles (standing or sliding, yours or the AI's) can be given as fouls. The referee plays the free kick to the victim's team and pushes the opponents 4.2 m back; a foul inside the penalty box is a penalty (the best finisher or your character takes it — AI takers shoot after a short wait, you hold and release SHOOT). A yellow card is shown with a banner; a second yellow becomes a red card, and a last-man slide outside the box or a reckless slide can be a straight red. A sent-off player is removed from the pitch for the rest of the match. Match stats show fouls and yellow cards, and players lose rating points for cards.
+- **Your player (character customisation)** — open **Customise your character** from the shirt button in the top bar. The **Look** tab has skin tone, hair colour, hair style (short, buzz, curly, long or bald), boots, an accessory (headband, wristbands or ankle tape) and a shirt number, with a live 3D preview in your team's kit. **Reset look** returns everything, including your pro's number, to the defaults.
+- **Personality and PlayStyles** — the second tab of the character menu is for **one character only**: your pro in Career, your keeper in Goalkeeper mode, or your No. 9 striker in the other live matches. Pick one **Personality**: **Maverick** (cares about themselves: +6 shooting, +5 dribbling, +2 pace; goals count more on the ratings), **Heartbeat** (cares for team-mates: +6 passing, +3 dribbling; every team-mate gets +2 to all attributes; assists count more) or **Virtuoso** (always works hard: +3 pace, +3 physical, +15 stamina; sprinting drains much less stamina). Then pick up to **four PlayStyle slots** from 41 PlayStyles in six groups: **Scoring** (10: Finesse Shot, Low Driven Shot, Gamechanger, Power Shot, Chip Shot, Trivela, Dead Ball, Acrobatic, Precision Header, First-Time Finish), **Passing** (6: Incisive Pass, Pinged Pass, Tiki Taka, Long Ball Pass, Whipped Pass, Inventive), **Ball Control** (6: Technical, Rapid, First Touch, Flair, Trickster, Press Proven), **Defending** (6: Intercept, Anticipate, Block, Jockey, Slide Tackle, Aerial Fortress) and **Physical** (6: Bruiser, Relentless, Quick Step, Enforcer, Long Throw, Strength) — 12 across Defending and Physical — and **Goalkeeping** (7: Far Reach, Footwork, Rush Out, Cross Claimer, Deflector, Far Throw, Quick Reflexes). The effects are listed under every PlayStyle in the menu, and the HUD shows your Personality and yellow cards.
+- **Goalkeeper camera** — in Goalkeeper mode (and a Goalkeeper career live match, including national matches) the camera sits low behind your own goal and follows your keeper and the ball, rather than the broadcast stand. Controls turn with the camera: up is towards the pitch, right is screen right.
+- **Graphics** — mown-grass texture and two-tone stripes, corner arcs and penalty arcs, a patterned match ball, a cooler fill light and sharper 2048px shadows on desktop (phones keep a lighter 1024px shadow map and pixel ratio).
+
+## Goalkeeper mode controls
+
+| Input | Action |
+| --- | --- |
+| `WASD` / left stick | Move the keeper inside the box (clamped to the penalty area) |
+| Arrow keys / **SAVE stick** (right, touch and desktop) | Dive in that direction: the direction you save. Push up for high shots, down for low. Push to the edge for a full-power dive (more reach); dive towards the ball |
+| `Space` / PASS | Roll the ball out to a team-mate |
+| `F` / PUNT | Punt the ball clear downfield |
+
+On touch screens in Goalkeeper mode the left stick is shown bottom-left and the purple **SAVE** stick bottom-right, with PASS and PUNT buttons beside it. The other touch buttons (shoot, through, slide, switch) are hidden. A keeper who holds the ball too long distributes it automatically. The pause menu has a Goalkeeper controls page.
 - **Graphics** — mown-grass texture and two-tone stripes, corner arcs and penalty arcs, a patterned match ball, a cooler fill light and sharper 2048px shadows on desktop (phones keep a lighter 1024px shadow map and pixel ratio).
 
 ## Controls (live match)
@@ -82,7 +99,7 @@ The side-on cameras (Tele Broadcast, Broadcast, Tactical, Co-op, Classic, Dynami
 
 ## Saving
 
-Progress is saved automatically in `localStorage` under `polyfc-save-v1` (manager career, player career, World Cup, settings, your player look and freeplay setup).
+Progress is saved automatically in `localStorage` under `polyfc-save-v1` (manager career, player career, World Cup, settings, your player look, Personality and PlayStyles, Goalkeeper mode setup and freeplay setup).
 
 The repository root is the website root, so a push to `main` updates the GitHub Pages site.
 
@@ -99,8 +116,8 @@ polyfc/
     main.js             app state, router, match loop, input
     state.js            save/load
     audio.js            synthesized WebAudio sound effects
-    data/               clubs, nations, teams, rivalries, playstyles, origins, squads, gameplay presets, cameras, player look
-    engine/             headless simulation, World Cup engine, national team engine, live 7-a-side match engine (match*.js)
+    data/               clubs, nations, teams, rivalries, playstyles, origins, squads, gameplay presets, cameras, player look, traits (Personalities + PlayStyles)
+    engine/             headless simulation, World Cup engine, national team engine, live 7-a-side match engine (match*.js), trait effects (trait-effects.js)
     ui/                 home, manager, career, national, worldcup, match HUD, character menu, shared parts
     three/              stadium, player models, character preview, match view
   tools/                headless smoke and balance scripts (Node)
@@ -111,7 +128,7 @@ polyfc/
 ```bash
 node tools/smoke.mjs match|manager|career|all   # headless engine + mode checks
 node tools/check-sack.mjs                      # mid-season sacking review check
-node tools/check-fc-features.mjs               # presets, shot types, keeper rushing, goal celebrations, goal replay, camera settings and character look
+node tools/check-fc-features.mjs               # presets, shot types, keeper rushing, goal celebrations, goal replay, camera settings, character look, fouls/cards/penalties, Personality + PlayStyles, Goalkeeper mode and Goalkeeper career
 node tools/check-world-cup.mjs                 # World Cup draw, bracket, penalties, AP and saves
 node tools/check-career-national.mjs           # Ballon d'Or, call-ups, continental cups, fame migration
 SEEDS=2 MINUTES=4 node tools/style-matrix.mjs  # playstyle balance matrix
