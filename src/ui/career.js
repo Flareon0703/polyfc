@@ -6,7 +6,7 @@ import {
 import { PLAYSTYLES, STYLE_ORDER, styleEdge } from '../data/playstyles.js';
 import { POSITIONS, POSITION_ORDER, ORIGINS, ORIGIN_ORDER, targetLabel } from '../data/origins.js';
 import {
-  ATTRIBUTE_KEYS, ATTRIBUTE_LABELS, getPlayerById,
+  ATTRIBUTE_KEYS, GK_ATTRIBUTE_KEYS, ATTRIBUTE_LABELS, getPlayerById,
 } from '../data/players.js';
 import {
   NATIONS, CONTINENT_ORDER, nationsByContinent, getNationContinent,
@@ -197,6 +197,7 @@ export function careerSetupScreen(app) {
             <div class="pp-value"><span class="kicker">Market value</span><b>$${Math.round((Math.pow(Math.max(1, pro.ovr - 45), 2) * 2600) / 1000)}k</b></div>
           </div>
           <div class="attrs">${ATTRIBUTE_KEYS.map((k) => `<div class="attr-row"><span>${ATTRIBUTE_LABELS[k]}</span>${bar(pro.attrs[k], { max: 100, tone: pro.attrs[k] >= 72 ? 'lime' : 'cyan' })}<b>${pro.attrs[k]}</b></div>`).join('')}</div>
+          ${pro.role === 'GK' ? `<div class="attr-group"><div class="attr-group-title">Goalkeeper</div><div class="attrs">${GK_ATTRIBUTE_KEYS.map((k) => `<div class="attr-row"><span>${ATTRIBUTE_LABELS[k]}</span>${bar(pro.attrs[k], { max: 100, tone: pro.attrs[k] >= 72 ? 'lime' : 'cyan' })}<b>${pro.attrs[k]}</b></div>`).join('')}</div></div>` : ''}
           <div class="pp-nation">
             <div class="kicker">${icon('flag', 12)} National team · ${esc(continent.name)}</div>
             <div class="pp-nation-row">${crest(nation.id, 34)}<div><b>${esc(nation.name)}</b><span>${esc(nation.nickname)} · ${esc(continent.cup)}</span></div></div>
@@ -460,23 +461,33 @@ function carDevelopment(app, state) {
   const nextLv = nextStyleLevel(dev.styleXP);
   const atPotential = pro.ovr >= pro.potential;
   const pct = nextLv ? ((dev.styleXP - styleLv.minXP) / Math.max(1, nextLv.minXP - styleLv.minXP)) * 100 : 100;
+  const attrUpgradeRow = (k) => {
+    const val = pro.attrs[k];
+    const can = dev.skillPoints > 0 && val < 99 && !atPotential;
+    return `<div class="attr-upgrade">
+      <span class="au-name">${ATTRIBUTE_LABELS[k]}</span>
+      ${bar(val, { max: 100, tone: val >= 80 ? 'lime' : val >= 65 ? 'cyan' : 'muted' })}
+      <b class="au-val">${val}</b>
+      <button class="btn btn-lime btn-sm au-btn" data-action="upgrade-attr" data-key="${k}" ${can ? '' : 'disabled'} title="${can ? `Upgrade ${ATTRIBUTE_LABELS[k]}` : (atPotential ? 'At potential' : dev.skillPoints <= 0 ? 'No attribute points' : 'Maxed')}">${icon('plus', 14)} 1 AP</button>
+    </div>`;
+  };
 
   return `<div class="grid-2">
     <div class="col-main">
       <section class="panel">
         <div class="panel-head"><h2>${icon('bolt', 18)} Attributes</h2><span class="panel-hint">${dev.skillPoints} attribute point${dev.skillPoints === 1 ? '' : 's'} · ${pro.ovr} OVR / ${pro.potential} POT</span></div>
-        <p class="dev-lead">Spend attribute points to raise attributes. A point raises overall only when it lands in a position's key attributes.${atPotential ? ' You have hit your current potential — strong performances can raise it.' : ''}</p>
-        <div class="attr-upgrade-list">
-          ${ATTRIBUTE_KEYS.map((k) => {
-            const val = pro.attrs[k];
-            const can = dev.skillPoints > 0 && val < 99 && !atPotential;
-            return `<div class="attr-upgrade">
-              <span class="au-name">${ATTRIBUTE_LABELS[k]}</span>
-              ${bar(val, { max: 100, tone: val >= 80 ? 'lime' : val >= 65 ? 'cyan' : 'muted' })}
-              <b class="au-val">${val}</b>
-              <button class="btn btn-lime btn-sm au-btn" data-action="upgrade-attr" data-key="${k}" ${can ? '' : 'disabled'} title="${can ? `Upgrade ${ATTRIBUTE_LABELS[k]}` : (atPotential ? 'At potential' : dev.skillPoints <= 0 ? 'No attribute points' : 'Maxed')}">${icon('plus', 14)} 1 AP</button>
-            </div>`;
-          }).join('')}
+        <p class="dev-lead">Spend attribute points to raise attributes. A point raises overall only when it lands in a position's key attributes.${pro.role === 'GK' ? ' Goalkeeper attributes drive your keeper in Goalkeeper mode and Goalkeeper career.' : ' The Goalkeeper group shapes your keeper in Goalkeeper mode and Goalkeeper career.'}${atPotential ? ' You have hit your current potential — strong performances can raise it.' : ''}</p>
+        <div class="attr-group">
+          <div class="attr-group-title">Outfield</div>
+          <div class="attr-upgrade-list">
+            ${ATTRIBUTE_KEYS.map((k) => attrUpgradeRow(k)).join('')}
+          </div>
+        </div>
+        <div class="attr-group">
+          <div class="attr-group-title">Goalkeeper</div>
+          <div class="attr-upgrade-list">
+            ${GK_ATTRIBUTE_KEYS.map((k) => attrUpgradeRow(k)).join('')}
+          </div>
         </div>
         <div class="record-row">
           <div><b>${dev.xp}</b><span>career XP</span></div>

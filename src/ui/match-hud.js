@@ -26,6 +26,13 @@ function keysHint(m) {
         <div><kbd>Space</kbd> roll out · <kbd>F</kbd> punt clear</div>
         <div>Push up on the save stick for high shots, down for low</div>`;
   }
+  if (m?.mode === 'def') {
+    return `
+        <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Shift</kbd> sprint · <kbd>Esc</kbd> pause</div>
+        <div><kbd>Space</kbd> lunge tackle / pass / call · <kbd>V</kbd> through · tap <kbd>F</kbd> slide</div>
+        <div>Hold <kbd>F</kbd> to shoot when you get forward · in the air from a corner, <kbd>F</kbd> heads or volleys</div>
+        <div>Win tackles to raise your rating · stay in your spot and keep them out</div>`;
+  }
   const pro = m?.mode === 'career' || m?.mode === 'national' || m?.userControl === 'pro';
   const shots = SHOT_TYPE_ORDER
     .map((id) => `<span><kbd>${SHOT_TYPES[id].key}</kbd> ${id === 'normal' ? 'shoot' : id}</span>`)
@@ -80,6 +87,7 @@ export function mountHud(app) {
           <span class="hp-num" id="hud-pnum">9</span>
           <div class="hp-id"><b id="hud-pname">—</b><small id="hud-prole">—</small></div>
           <span class="hp-rating" id="hud-prating">6.0</span>
+          <span class="hp-delta" id="hud-prating-delta" aria-live="polite"></span>
         </div>
         <div class="hp-stamina"><span>Stamina</span><div class="hp-bar"><i id="hud-stamina"></i></div></div>
         <div class="hp-tags" id="hud-ptags"></div>
@@ -114,7 +122,7 @@ export function mountHud(app) {
     nameH: $('hud-name-h'), nameA: $('hud-name-a'), crestH: $('hud-crest-h'), crestA: $('hud-crest-a'),
     mode: $('hud-mode'), commentary: $('hud-commentary'), banner: $('hud-banner'),
     player: $('hud-player'), pnum: $('hud-pnum'), pname: $('hud-pname'), prole: $('hud-prole'),
-    prating: $('hud-prating'), stamina: $('hud-stamina'), ptags: $('hud-ptags'),
+    prating: $('hud-prating'), pratingDelta: $('hud-prating-delta'), stamina: $('hud-stamina'), ptags: $('hud-ptags'),
     charge: $('hud-charge'), chargeFill: $('hud-charge-fill'), chargeLabel: $('hud-charge-label'), sound: $('hud-sound'),
     mini: $('hud-mini'), keys: $('hud-keys'), touch: $('hud-touch'), stick: $('touch-stick'), knob: $('touch-knob'),
   };
@@ -244,7 +252,17 @@ export function syncStatic(app) {
   if (refs.knob) refs.knob.style.transform = 'translate(0px, 0px)';
   releaseTouchButtons();
   refs.charge?.classList.remove('show', 'perfect');
+  clearRatingFx(refs.pratingDelta);
   hideHudToast(app);
+}
+
+// Live rating feedback: a small +0.2 / -0.3 popup when the active player's rating changes.
+const ratingFx = { id: null, rating: 0, timer: null };
+function clearRatingFx(el) {
+  ratingFx.id = null;
+  ratingFx.rating = 0;
+  if (ratingFx.timer) { clearTimeout(ratingFx.timer); ratingFx.timer = null; }
+  if (el) { el.classList.remove('up', 'down', 'pop'); el.textContent = ''; }
 }
 
 function setText(el, txt) {
@@ -283,6 +301,24 @@ export function updateHud(app, dt) {
       : (p.pos && p.pos !== p.role ? p.pos : roleLong);
     setText(refs.prole, p.isPro ? `${posLabel} · You` : posLabel);
     setText(refs.prating, Number(p.rating).toFixed(1));
+    const shownRating = Number(p.rating) || 0;
+    if (ratingFx.id === p.id) {
+      const delta = shownRating - ratingFx.rating;
+      if (Math.abs(delta) >= 0.05 && refs.pratingDelta) {
+        refs.pratingDelta.textContent = `${delta > 0 ? '+' : ''}${delta.toFixed(1)}`;
+        refs.pratingDelta.classList.remove('up', 'down', 'pop');
+        void refs.pratingDelta.offsetWidth;
+        refs.pratingDelta.classList.add(delta > 0 ? 'up' : 'down');
+        refs.pratingDelta.classList.add('pop');
+        clearTimeout(ratingFx.timer);
+        ratingFx.timer = setTimeout(() => { refs.pratingDelta?.classList.remove('pop'); }, 1200);
+      }
+      ratingFx.rating = shownRating;
+    } else {
+      ratingFx.id = p.id;
+      ratingFx.rating = shownRating;
+      if (refs.pratingDelta) { refs.pratingDelta.classList.remove('up', 'down', 'pop'); refs.pratingDelta.textContent = ''; }
+    }
     refs.player.classList.toggle('is-pro', !!p.userChar);
     const stPct = Math.max(0, Math.min(100, (p.stamina / (p.staminaMax || 100)) * 100));
     if (refs.stamina) {
@@ -300,6 +336,7 @@ export function updateHud(app, dt) {
     }
     if (p.yellow && !p.sentOff) tags.push('<span class="hp-tag yellow">Yellow card</span>');
     if (p.sentOff) tags.push('<span class="hp-tag red">Sent off</span>');
+    if (p.outOfPosition) tags.push('<span class="hp-tag warn">Out of position</span>');
     if (p.stunTimer > 0) tags.push('<span class="hp-tag warn">Stunned</span>');
     if (p.sprinting) tags.push('<span class="hp-tag sprint">Sprinting</span>');
     const html = tags.join('');
@@ -570,10 +607,15 @@ export function pauseModalBody(app) {
   const attackLine = camType.mode === 'end'
     ? 'Your team attacks up the screen: the controls follow the camera, so up attacks and left and right move across the pitch.'
     : 'The camera is on the main stand: your team attacks to the right.';
+  const casualMode = m.mode === 'freeplay' || m.mode === 'gk' || m.mode === 'def';
   const tip = m.userControl === 'gk'
     ? (touch
       ? 'You are the goalkeeper. Move with the left stick and push the SAVE stick (on the right) towards the ball to dive — up for high shots, down for low. Push to the edge to dive further. With the ball, PASS rolls it out and PUNT clears it.'
       : 'You are the goalkeeper. Move with W A S D and press the arrow keys to dive: the direction you press is the direction you save (hold Up for high shots, Down for low). Dive towards the ball to get more reach. With the ball, Space rolls it out and F punts it clear.')
+    : m.mode === 'def'
+    ? (touch
+      ? 'You are the defender. Move with the left stick; push it to the edge to sprint. Press PASS or THRU to lunge into a tackle, or SLIDE to go to ground. Your rating rises with every tackle you win. It drops when you drift out of your defensive spot or when the opponent scores. When a corner comes in, tap a shoot button while the ball is in the air for a header or volley.'
+      : 'You are the defender. Move with W A S D and press Space to lunge into a tackle or F to slide. Your rating rises with every tackle you win. It drops when you drift out of your defensive spot or when the opponent scores. When a corner comes in, press a shoot key while the ball is in the air for a header or volley.')
     : m.userControl === 'pro'
     ? (touch
       ? 'You control only your pro. Use PASS to move the ball, or press PASS off the ball to call for it. Your rating climbs with goals, assists, tackles and completed passes.'
@@ -613,7 +655,7 @@ export function pauseModalBody(app) {
       <div class="pause-actions">
         <button class="btn btn-lime btn-block" data-action="toggle-pause">${icon('play', 16)} Resume match</button>
         <button class="btn btn-ghost btn-block" data-action="toggle-sound">${icon(snd ? 'sound' : 'mute', 16)} Sound: ${snd ? 'on' : 'off'}</button>
-        <button class="btn btn-ghost btn-block" data-action="quit-match">${icon('x', 16)} Quit match${m.mode === 'freeplay' ? '' : ' (forfeit)'}</button>
+        <button class="btn btn-ghost btn-block" data-action="quit-match">${icon('x', 16)} Quit match${casualMode ? '' : ' (forfeit)'}</button>
       </div>
       <div class="pause-controls">
         <h3>${icon('info', 16)} Goalkeeper controls</h3>
@@ -650,7 +692,7 @@ export function pauseModalBody(app) {
         <button class="btn btn-ghost btn-block" data-action="toggle-sound">${icon(snd ? 'sound' : 'mute', 16)} Sound: ${snd ? 'on' : 'off'}</button>
         <button class="btn btn-ghost btn-block" data-action="open-camera" data-from="pause">${icon('tv', 16)} Camera: ${esc(camType.name)}${cam.custom ? ' · Custom' : ''}</button>
         ${m.mode === 'freeplay' ? `<button class="btn btn-ghost btn-block" data-action="hud-touch-toggle">${icon('shirt', 16)} Touch controls: ${touch ? 'on' : 'off'}</button>` : ''}
-        <button class="btn btn-ghost btn-block" data-action="quit-match">${icon('x', 16)} Quit match${m.mode === 'freeplay' ? '' : ' (forfeit)'}</button>
+        <button class="btn btn-ghost btn-block" data-action="quit-match">${icon('x', 16)} Quit match${casualMode ? '' : ' (forfeit)'}</button>
       </div>
       <div class="pause-controls">
         <h3>${icon('info', 16)} Controls · ${esc(m.preset?.name ?? 'Authentic')} preset</h3>
@@ -687,7 +729,7 @@ export function halftimeModalBody(app) {
         <h3>${icon('star', 16)} Your best so far</h3>
         ${ratings.map((r) => `<div class="ht-star-row"><span class="hs-num">${r.number}</span><b>${esc(r.name)}</b>${r.goals ? `<small>${r.goals}G${r.assists ? ` ${r.assists}A` : ''}</small>` : r.assists ? `<small>${r.assists}A</small>` : ''}<i>${r.rating.toFixed(1)}</i></div>`).join('')}
       </div>
-      <p class="pause-tip">${m.mode === 'career' || m.mode === 'national' ? 'The second half starts with the opposition kickoff. Find space, call for the ball and get your rating up.' : (cameraType(app.save.settings.camera?.type).mode === 'end' ? 'The second half starts with the opposition kickoff. Your team attacks up the screen — the controls follow the camera.' : 'The second half starts with the opposition kickoff. The camera stays on the main stand — you attack to the right.')}</p>
+      <p class="pause-tip">${m.mode === 'def' ? 'The second half starts with the opposition kickoff. Win your tackles, hold your spot and keep the opponent out.' : m.mode === 'career' || m.mode === 'national' ? 'The second half starts with the opposition kickoff. Find space, call for the ball and get your rating up.' : (cameraType(app.save.settings.camera?.type).mode === 'end' ? 'The second half starts with the opposition kickoff. Your team attacks up the screen — the controls follow the camera.' : 'The second half starts with the opposition kickoff. The camera stays on the main stand — you attack to the right.')}</p>
     </div>
     <div class="modal-foot">
       <button class="btn btn-ghost" data-action="quit-match">Quit</button>
@@ -775,7 +817,8 @@ export function freeplayResultBody(app, res) {
   const outcome = res.gf > res.ga ? 'Win' : res.gf === res.ga ? 'Draw' : 'Loss';
   const motm = res.motm;
   const top = res.topRatings ?? [];
-  return `${modalHead(`Full-time · ${outcome}${res.rivalry ? ` · ${res.rivalry.name}` : ''}`, `${res.gf} – ${res.ga}`, `${esc(res.userClubName)} vs ${esc(opp.shortName)} · ${res.minutes} min`)}
+  const modeLabel = res.mode === 'def' ? ' · Defender mode' : res.mode === 'gk' ? ' · Goalkeeper mode' : '';
+  return `${modalHead(`Full-time · ${outcome}${modeLabel}${res.rivalry ? ` · ${res.rivalry.name}` : ''}`, `${res.gf} – ${res.ga}`, `${esc(res.userClubName)} vs ${esc(opp.shortName)} · ${res.minutes} min`)}
     <div class="modal-body review-body">
       <div class="score-banner">
         <div class="sb-team">${crest(club.id, 62)}<b>${esc(club.shortName)}</b><span>You</span></div>

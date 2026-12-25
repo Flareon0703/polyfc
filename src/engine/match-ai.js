@@ -4,7 +4,7 @@
 // Methods are mixed into MatchEngine.prototype by match.js.
 
 import {
-  FIELD, BASE_X, clamp, dist2, baseSpeed, staminaFactor, laneStats, norm2, keeperSkill,
+  FIELD, BASE_X, clamp, dist2, baseSpeed, staminaFactor, laneStats, norm2, keeperSkill, gkAttr,
 } from './match-helpers.js';
 import { moveSpeedMul } from './trait-effects.js';
 
@@ -216,13 +216,16 @@ export default {
 
     if (inPoss) {
       if (setP && setP.team === t.index && setP.type === 'corner' && p.id !== setP.takerId) {
+        // Attackers fill the six-yard area and the penalty spot: near post,
+        // far post and the edge of the box for rebounds.
         if (p.role === 'FWD') {
-          return { x: p.slot === 0 ? -2.4 : 2.8, z: dir * (halfL - 5.6), dist: 0, sprint: true };
+          return { x: p.slot === 0 ? -2.6 : 2.8, z: dir * (halfL - (p.slot === 0 ? 5.2 : 7.2)), dist: 0, sprint: true };
         }
         if (p.role === 'MID') {
-          return { x: p.slot === 0 ? 0.6 : -6.8, z: dir * (halfL - (p.slot === 0 ? 9 : 12)), dist: 0, sprint: false };
+          const mx = p.slot === 0 ? 0.4 : p.slot === 1 ? -6.6 : 6.4;
+          return { x: mx, z: dir * (halfL - (p.slot === 0 ? 10.5 : 13.5)), dist: 0, sprint: false };
         }
-        return { x: p.slot === 0 ? -8 : 8, z: dir * (halfL - 15), dist: 0, sprint: false };
+        return { x: p.slot === 0 ? -8 : 8, z: dir * (halfL - 17), dist: 0, sprint: false };
       }
 
       // High-support styles stay close to the ball to offer short options.
@@ -281,8 +284,8 @@ export default {
         tx = p.slot === 0 ? -4.8 : 5.4;
         tz = ownGoalZ + dir * (7.6 + p.slot * 0.8);
       } else {
-        tx = p.slot === 0 ? -1.4 : 1.6;
-        tz = ownGoalZ + dir * 2.4;
+        tx = p.slot === 0 ? -1.6 : 1.8;
+        tz = ownGoalZ + dir * (p.slot === 0 ? 1.6 : 2.8);
       }
     } else {
       const shift = 0.1 + f.lineShift * 0.26;
@@ -451,7 +454,7 @@ export default {
         const score = tm.z * dir + (tm.role === 'FWD' ? 6 : tm.role === 'MID' ? 2 : 0) - Math.abs(tm.x) * 0.3;
         if (score > best) { best = score; target = tm; }
       }
-      if (target) { this.passTo(p, target, { lofted: true, cross: true }); return true; }
+      if (target) { this.passTo(p, target, { lofted: true, cross: true, corner: true }); return true; }
       return false;
     }
 
@@ -582,6 +585,9 @@ export default {
     const t = gk.team;
     const style = t.style;
     const opps = this.teams[1 - t.index].outfield;
+    // A keeper with strong kicking looks for longer, more ambitious outlets.
+    const kick = gkAttr(gk, 'gkKicking');
+    const wantLen = 10 + style.passLength * 12 + (kick - 70) * 0.12;
     let best = null;
     let bestScore = -Infinity;
     for (const tm of t.outfield) {
@@ -592,7 +598,7 @@ export default {
       const open = Math.min(lane.open, 9);
       let score = open * 0.35 - lane.risk * 1.8
         + forward * (style.direct > 0.7 ? 1.6 : 0.7)
-        - Math.abs(d - (10 + style.passLength * 12)) * 0.03;
+        - Math.abs(d - wantLen) * 0.03;
       if (lane.risk > 0.7) score -= 1.2;
       if (score > bestScore) { bestScore = score; best = tm; }
     }
@@ -604,6 +610,8 @@ export default {
     const t = gk.team;
     const dir = t.attackDir;
     const ownGoalZ = -dir * FIELD.halfL;
+    const gkPositioning = gkAttr(gk, 'gkPositioning');
+    const gkReflexes = gkAttr(gk, 'gkReflexes');
 
     if (b.owner === gk) {
       // Carry the ball toward a passing angle, then distribute.
@@ -638,10 +646,11 @@ export default {
       return;
     }
 
-    // Positioning: hold the line between the ball and the goal.
+    // Positioning: hold the line between the ball and the goal. Better
+    // positioning covers the angle more tightly and holds a higher line.
     const ballProg = (b.z - ownGoalZ) * dir;
-    let targetX = clamp(b.x * (ballProg < 36 ? 0.38 : 0.12) + b.vx * 0.08, -(FIELD.goalHalfW + 1.8), FIELD.goalHalfW + 1.8);
-    let targetZ = ownGoalZ + dir * clamp(3.4 - ballProg * 0.03, 1.1, 3.4);
+    let targetX = clamp(b.x * (ballProg < 36 ? 0.38 + (gkPositioning - 60) * 0.002 : 0.12) + b.vx * 0.08, -(FIELD.goalHalfW + 1.8), FIELD.goalHalfW + 1.8);
+    let targetZ = ownGoalZ + dir * clamp(3.4 + (gkPositioning - 60) * 0.004 - ballProg * 0.03, 1.1, 3.8);
     let urgent = false;
     let mul = 1.1;
 
@@ -657,7 +666,9 @@ export default {
         const offLine = Math.abs(gk.z - ownGoalZ);
         if (gk.shotSeqSeen !== b.shotSeq) {
           gk.shotSeqSeen = b.shotSeq;
-          gk.shotReadTimer = offLine > 2.2 ? Math.min(0.45, tof * 0.55) : 0;
+          // Reflexes decide how fast the keeper reacts to the shot.
+          const readDelay = clamp(0.52 - (gkReflexes - 60) * 0.006, 0.2, 0.5);
+          gk.shotReadTimer = offLine > 2.2 ? Math.min(readDelay, tof * 0.55) : 0;
         }
         if (gk.shotReadTimer > 0) {
           this.steer(gk, gk.x, gk.z, 1, false, 0.2, dt);
@@ -694,7 +705,8 @@ export default {
         const gap = Math.hypot(gk.x - b.x, gk.z - b.z);
         if (gap < 1.25 && this.time >= (gk.smotherReadyAt ?? 0)) {
           gk.smotherReadyAt = this.time + 1.15;
-          let smotherChance = clamp(0.36 + (gk.attrs.defending - carrier.attrs.dribbling) * 0.006, 0.18, 0.72);
+          const gkAvg = (gkPositioning + gkReflexes + gkAttr(gk, 'gkHandling')) / 3;
+          let smotherChance = clamp(0.36 + (gkAvg - carrier.attrs.dribbling) * 0.006, 0.18, 0.72);
           if (gk.teamIndex === 1) smotherChance *= Math.sqrt(this.diff.aiAccuracy);
           else smotherChance /= Math.sqrt(this.diff.aiAccuracy);
           if (this.rng() < smotherChance) {

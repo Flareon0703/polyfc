@@ -28,7 +28,7 @@ import {
 import {
   createWorldCupState, getWorldCupMatchSetup, simulateWorldCupMatch, finalizeWorldCupRound, upgradeSquadAttribute,
 } from './engine/worldcup.js';
-import { homeScreen, freeplaySetupScreen, freeplayState, gkSetupScreen, gkState } from './ui/home.js';
+import { homeScreen, freeplaySetupScreen, freeplayState, gkSetupScreen, gkState, defSetupScreen, defState } from './ui/home.js';
 import {
   managerSetupScreen, managerHub, managerReviewBody, managerSeasonBody, managerPlayerModal,
 } from './ui/manager.js';
@@ -143,6 +143,7 @@ function showcaseClub() {
   switch (ui.screen) {
     case 'freeplay-setup': return freeplayState(app).clubId;
     case 'gk-setup': return gkState(app).clubId;
+    case 'def-setup': return defState(app).clubId;
     case 'manager-setup': return ui.mgrDraft.clubId;
     case 'manager': return s.manager?.clubId ?? 'man-utd';
     case 'career-setup': return ui.careerDraft.clubId;
@@ -174,6 +175,7 @@ function screenHtml() {
   switch (ui.screen) {
     case 'freeplay-setup': return freeplaySetupScreen(app);
     case 'gk-setup': return gkSetupScreen(app);
+    case 'def-setup': return defSetupScreen(app);
     case 'manager-setup': return managerSetupScreen(app);
     case 'manager': return app.save.manager ? managerHub(app) : homeScreen(app);
     case 'career-setup': return careerSetupScreen(app);
@@ -452,13 +454,17 @@ function startCareerLive() {
   const setup = getCareerMatchSetup(st);
   if (!setup) return;
   const info = setup.info;
-  // Goalkeeper career: you play in goal, and live matches are the only mode
-  // where the opponents are much stronger than your team (sims stay normal).
+  // Goalkeeper and defender careers: live matches are the only mode where the
+  // opponents are much stronger than your team (sims stay normal).
   const gkCareer = st.pro.role === 'GK';
+  const defCareer = st.pro.role === 'DEF';
   let oppLineup = setup.oppLineup;
   let difficultyId = 'pro';
   if (gkCareer) {
     oppLineup = boostLineup(oppLineup, 8);
+    difficultyId = 'legend';
+  } else if (defCareer) {
+    oppLineup = boostLineup(oppLineup, 6);
     difficultyId = 'legend';
   }
   launchMatch({
@@ -472,7 +478,7 @@ function startCareerLive() {
     userIsHome: info.isHome,
     rivalryName: info.rivalry?.name ?? null,
     seed: ((st.seed * 17 + st.season * 131 + st.round * 29 + st.pro.clubId.length * 5) >>> 0),
-    label: `Player Career · Matchday ${st.round} · ${info.label} · ${gkCareer ? 'Goalkeeper · ' : ''}Authentic`,
+    label: `Player Career · Matchday ${st.round} · ${info.label} · ${gkCareer ? 'Goalkeeper · ' : defCareer ? 'Defender · ' : ''}Authentic`,
     meta: { fixtureId: info.fixture.id },
     proPosLabel: st.pro.posLabel ?? POSITIONS[st.pro.position]?.label ?? st.pro.role,
   });
@@ -546,6 +552,49 @@ function startGkMatch() {
     seed: (Math.floor(Math.random() * 80000) + 911) >>> 0,
     label: `Goalkeeper · ${club.shortName} vs ${opp.shortName} · ${diff.name}`,
     meta: { gk: true },
+  });
+}
+
+/** Index of the best defender in a lineup (used as the controlled player in Defender mode). */
+const bestDefIndex = (l) => {
+  let best = -1;
+  let bestScore = -Infinity;
+  for (let i = 0; i < l.length; i++) {
+    const p = l[i];
+    if (p.role !== 'DEF') continue;
+    const score = p.attrs?.defending ?? 0;
+    if (score > bestScore) { bestScore = score; best = i; }
+  }
+  return best;
+};
+
+/** Standalone Defender mode: you are your club's best defender and the opponent is stronger. */
+function startDefMatch() {
+  const df = defState(app);
+  app.save.def = { clubId: df.clubId, oppId: df.oppId, minutes: df.minutes };
+  app.save.lastMode = 'def';
+  persist();
+  const club = CLUBS[df.clubId];
+  const opp = CLUBS[df.oppId];
+  const riv = getRivalryBetween(df.clubId, df.oppId);
+  const lineup = buildClubLineup(df.clubId, { styleId: club.playstyle });
+  const di = bestDefIndex(lineup);
+  if (di >= 0) lineup[di] = { ...lineup[di], isPro: true };
+  const oppLineup = boostLineup(buildClubLineup(df.oppId, { styleId: opp.playstyle }), 6);
+  launchMatch({
+    mode: 'def',
+    userTeam: baseTeam(df.clubId, club.playstyle, attachTraits(lineup, proIndex)),
+    oppTeam: baseTeam(df.oppId, opp.playstyle, oppLineup),
+    minutes: df.minutes,
+    difficultyId: 'legend',
+    preset: 'authentic',
+    userControl: 'pro',
+    userIsHome: true,
+    rivalryName: riv?.name ?? null,
+    seed: (Math.floor(Math.random() * 80000) + 577) >>> 0,
+    label: `Defender · ${club.shortName} vs ${opp.shortName} · Legend · Boosted opponent`,
+    meta: { def: true },
+    proPosLabel: 'Defender',
   });
 }
 
@@ -722,6 +771,10 @@ function forfeitMatch() {
     leaveMatch('gk-setup');
     app.sfx.back();
     render();
+  } else if (m.mode === 'def') {
+    leaveMatch('def-setup');
+    app.sfx.back();
+    render();
   } else {
     leaveMatch('freeplay-setup');
     app.sfx.back();
@@ -796,24 +849,37 @@ function processEvents(evs) {
         break;
       }
       case 'shot': {
+        const aerial = ev.shotType === 'header' || ev.shotType === 'volley' ? ev.shotType : null;
         if (ev.user) {
           const p = eng.playersById[ev.playerId];
           const who = p?.name ?? 'you';
-          const line = ev.shotType === 'curve'
-            ? (ev.timed ? `Timed curler from ${who}!` : `Curled shot from ${who}!`)
-            : ev.shotType === 'power'
-              ? (ev.timed ? `Timed power shot from ${who}!` : `Power shot from ${who}!`)
-              : ev.shotType === 'chip'
-                ? (ev.timed ? `Timed chip from ${who}!` : `Chip shot from ${who}!`)
-                : (ev.timed ? `Timed finish by ${who}!` : `Shot from ${who}!`);
+          const line = aerial === 'header'
+            ? `Header from ${who}!`
+            : aerial === 'volley'
+              ? `Volley from ${who}!`
+              : ev.shotType === 'curve'
+                ? (ev.timed ? `Timed curler from ${who}!` : `Curled shot from ${who}!`)
+                : ev.shotType === 'power'
+                  ? (ev.timed ? `Timed power shot from ${who}!` : `Power shot from ${who}!`)
+                  : ev.shotType === 'chip'
+                    ? (ev.timed ? `Timed chip from ${who}!` : `Chip shot from ${who}!`)
+                    : (ev.timed ? `Timed finish by ${who}!` : `Shot from ${who}!`);
           say(line, 'chance', 700);
           snd('kick', 0.2);
+          if (aerial) {
+            showHudToast(app, aerial === 'header' ? 'HEADER!' : 'VOLLEY!', 'lime', 1100);
+            app.view.pulse(0.12);
+          }
           if (ev.timed) {
             const calls = { normal: 'PERFECT TIMED FINISH', curve: 'PERFECT CURVE!', power: 'PERFECT POWER!', chip: 'PERFECT CHIP!' };
             showHudToast(app, calls[ev.shotType] ?? calls.normal, 'lime', 1200);
             app.sfx.timed();
             app.view.pulse(0.14);
           }
+        } else if (aerial) {
+          const p = eng.playersById[ev.playerId];
+          const who = p?.name ?? (ev.team === 0 ? userS : oppS);
+          say(`${aerial === 'header' ? 'Header' : 'Volley'} by ${who}!`, ev.team === 0 ? 'chance' : 'warn', 900);
         }
         break;
       }
@@ -839,7 +905,7 @@ function processEvents(evs) {
         break;
       }
       case 'corner': {
-        say(ev.team === 0 ? `Corner to ${userS}. Aim with the stick and press PASS to cross.` : `Corner to ${oppS}.`, 'info', 1500);
+        say(ev.team === 0 ? `Corner to ${userS}. Press PASS to cross, then SHOOT while the ball is in the air for a header or volley.` : `Corner to ${oppS}.`, 'info', 1500);
         break;
       }
       case 'foul': {
@@ -1518,6 +1584,39 @@ function handleAction(action, el, e) {
       ui.screen = 'worldcup-setup'; ui.modal = null; app.sfx.click(); render();
       break;
 
+    // ---- Defender mode ----------------------------------------------------
+    case 'go-def':
+      ui.screen = 'def-setup'; ui.modal = null; app.sfx.click(); render();
+      break;
+    case 'def-club': {
+      const d = defState(app);
+      const id = el.dataset.club;
+      if (!CLUBS[id]) break;
+      if (id === d.oppId) d.oppId = d.clubId;
+      d.clubId = id;
+      save.def = { ...save.def, ...d };
+      persist(); app.sfx.click(); render();
+      break;
+    }
+    case 'def-opp': {
+      const d = defState(app);
+      const id = el.dataset.club;
+      if (!CLUBS[id]) break;
+      if (id === d.clubId) d.clubId = d.oppId;
+      d.oppId = id;
+      save.def = { ...save.def, ...d };
+      persist(); app.sfx.click(); render();
+      break;
+    }
+    case 'def-min': {
+      const v = Number(el.dataset.value);
+      if ([2, 3, 4, 6].includes(v)) { save.def = { ...defState(app), minutes: v }; persist(); app.sfx.click(); render(); }
+      break;
+    }
+    case 'def-start':
+      app.sfx.confirm(); startDefMatch();
+      break;
+
     // ---- Goalkeeper mode --------------------------------------------------
     case 'go-gk':
       ui.screen = 'gk-setup'; ui.modal = null; app.sfx.click(); render();
@@ -1607,14 +1706,16 @@ function handleAction(action, el, e) {
       break;
     case 'fp-rematch': {
       if (app.match) break;
+      const wasDef = app.ui.freeplayResult?.mode === 'def' || save.lastMode === 'def';
       const wasGk = app.ui.freeplayResult?.mode === 'gk' || save.lastMode === 'gk';
       ui.modal = null; app.sfx.confirm();
-      if (wasGk) startGkMatch(); else startFreeplay();
+      if (wasDef) startDefMatch(); else if (wasGk) startGkMatch(); else startFreeplay();
       break;
     }
     case 'fp-change': {
+      const wasDef = app.ui.freeplayResult?.mode === 'def' || save.lastMode === 'def';
       const wasGk = app.ui.freeplayResult?.mode === 'gk' || save.lastMode === 'gk';
-      ui.modal = null; ui.screen = wasGk ? 'gk-setup' : 'freeplay-setup'; app.sfx.back(); render();
+      ui.modal = null; ui.screen = wasDef ? 'def-setup' : wasGk ? 'gk-setup' : 'freeplay-setup'; app.sfx.back(); render();
       break;
     }
 

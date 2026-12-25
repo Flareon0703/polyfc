@@ -149,6 +149,19 @@ export function buildNationSquad(nationId) {
       if (p.ovr > star.ovr || (p.ovr === star.ovr && (roleDiff > 0 || (roleDiff === 0 && p.id.localeCompare(star.id) < 0)))) star = p;
     }
   }
+  // The named star must be the squad's best-rated player even when the
+  // goalkeeper overall weights push a team-mate above him.
+  if (star.name === starName) {
+    const best = Math.max(...squad.filter((p) => p !== star).map((p) => p.ovr));
+    for (let pass = 0; pass < 2 && star.ovr < best; pass += 1) {
+      for (const key of ATTRIBUTE_KEYS) {
+        if (star.ovr >= best) break;
+        if (star.attrs[key] >= 95) continue;
+        star.attrs[key] = clampAttr(star.attrs[key] + 1, 30, 95);
+        star.ovr = computeOvr(star.attrs, star.role);
+      }
+    }
+  }
   for (const p of squad) p.isMarquee = p === star;
   return squad;
 }

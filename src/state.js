@@ -2,7 +2,7 @@
 
 import { NATIONS } from './data/nations.js';
 import { CLUBS, CLUB_IDS, LEGACY_CLUB_MAP } from './data/clubs.js';
-import { ATTRIBUTE_KEYS, getPlayerById } from './data/players.js';
+import { ATTRIBUTE_KEYS, GK_ATTRIBUTE_KEYS, ALL_ATTRIBUTE_KEYS, deriveGkAttrs, computeOvr, getPlayerById } from './data/players.js';
 import { WC_START_AP } from './engine/worldcup.js';
 import { FAME_MAX as CAREER_FAME_MAX } from './engine/national.js';
 import { normalizeCameraSettings } from './data/cameras.js';
@@ -104,6 +104,19 @@ function normalizeCareer(c) {
   } else {
     nat.lastCallup = null;
   }
+  // Older saves only have the six base attributes. Fill the Goalkeeper category
+  // and keep the stored overall in line with the goalkeeper overall weights.
+  const derivedGk = deriveGkAttrs(c.pro.attrs);
+  for (const key of GK_ATTRIBUTE_KEYS) {
+    const v = c.pro.attrs[key];
+    if (typeof v !== 'number' || !Number.isFinite(v)) c.pro.attrs[key] = derivedGk[key];
+    else c.pro.attrs[key] = clampNum(v, 25, 99, derivedGk[key]);
+  }
+  for (const key of ALL_ATTRIBUTE_KEYS) {
+    if (key === 'stamina') continue;
+    c.pro.attrs[key] = clampNum(c.pro.attrs[key], 25, 99, 50);
+  }
+  if (c.pro.role) c.pro.ovr = Math.max(1, Math.round(computeOvr(c.pro.attrs, c.pro.role)));
   return c;
 }
 
@@ -201,6 +214,8 @@ export function defaultSave() {
     traits: normalizeTraits(),
     // Goalkeeper mode setup (standalone).
     gk: { clubId: 'liverpool', oppId: 'man-utd', minutes: 4, difficultyId: 'pro' },
+    // Defender mode setup (standalone): the opponent is always stronger.
+    def: { clubId: 'liverpool', oppId: 'man-utd', minutes: 4 },
     freeplay: {
       clubId: 'liverpool',
       oppId: 'man-utd',
@@ -238,6 +253,11 @@ export function loadSave() {
     if (![2, 3, 4, 6].includes(Number(gk.minutes))) gk.minutes = base.gk.minutes;
     if (!['casual', 'pro', 'legend'].includes(gk.difficultyId)) gk.difficultyId = base.gk.difficultyId;
     out.gk = gk;
+    const def = { ...base.def, ...(data.def && typeof data.def === 'object' ? data.def : {}) };
+    if (!CLUBS[def.clubId]) def.clubId = base.def.clubId;
+    if (!CLUBS[def.oppId] || def.oppId === def.clubId) def.oppId = CLUB_IDS.find((id) => id !== def.clubId) ?? base.def.oppId;
+    if (![2, 3, 4, 6].includes(Number(def.minutes))) def.minutes = base.def.minutes;
+    out.def = def;
     if (out.freeplay.styleId && typeof out.freeplay.styleId !== 'string') out.freeplay.styleId = null;
     if (![2, 3, 4, 6].includes(Number(out.freeplay.minutes))) out.freeplay.minutes = base.freeplay.minutes;
     if (!['casual', 'pro', 'legend'].includes(out.freeplay.difficultyId)) out.freeplay.difficultyId = base.freeplay.difficultyId;

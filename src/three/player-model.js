@@ -8,6 +8,8 @@ const HAIR_COLORS = LOOK_HAIRS.map((o) => o.color);
 const BOOT_COLORS = LOOK_BOOTS.map((o) => o.color);
 const KIT_COLOR = '#F2F4EF';
 
+const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, Number.isFinite(v) ? v : lo));
+
 let sharedNumberCache = new Map();
 
 function numberTexture(number, color = '#F7FBF2') {
@@ -241,13 +243,64 @@ export function createPlayerModel({ kit, number = 10, isGK = false, seed = 0, lo
       armR.rotation.x = -0.6;
     }
 
-    if (p.isGK && p.diveTimer > 0) {
-      const d = Math.min(1, (0.38 - p.diveTimer) / 0.16);
-      const dir = p.diveDirX || 1;
-      rig.rotation.z = -dir * 0.95 * d;
-      rig.position.y = 0.18 * d;
-      armL.rotation.x = -1.6 * d;
-      armR.rotation.x = -1.6 * d;
+    // ---- Goalkeeper: full-stretch dive, save hold pose and ready stance ----
+    if (p.isGK && p.diveTimer > 0.02) {
+      const d = clampNum((0.42 - p.diveTimer) / 0.16, 0, 1);
+      const power = clampNum(p.divePower ?? 0.6, 0.35, 1);
+      const dir = (p.diveDirX || 1) >= 0 ? 1 : -1;
+      const up = clampNum(p.diveUp ?? 0, 0, 1);
+      const dz = clampNum(p.diveDirZ ?? 0, -1, 1);
+      // Sideways tilt grows with dive power; high balls stretch up and forward
+      // less, low balls tilt further and stay closer to the grass.
+      rig.rotation.z = -dir * (0.55 + power * 0.7) * d;
+      rig.rotation.x = -0.25 * d * (1 - up * 0.45) + dz * 0.25 * d;
+      rig.position.y = (0.10 + power * 0.22 + up * 0.30) * d;
+      const lead = dir > 0 ? armR : armL;
+      const trail = dir > 0 ? armL : armR;
+      const leadBase = dir > 0 ? 0.14 : -0.14;
+      const trailBase = dir > 0 ? -0.14 : 0.14;
+      lead.rotation.x = -(1.45 + up * 0.35) * d;
+      lead.rotation.z = leadBase + dir * 0.45 * d;
+      trail.rotation.x = -(0.9 + up * 0.2) * d;
+      trail.rotation.z = trailBase + dir * 0.12 * d;
+      legL.rotation.x = 0.45 * d * (dir > 0 ? 0.6 : 1);
+      legR.rotation.x = -0.35 * d * (dir > 0 ? 1 : 0.6);
+      head.rotation.x = -0.2 * d * up;
+    } else if (p.isGK && p.saveTimer > 0) {
+      const t = clampNum(p.saveTimer / 0.35, 0, 1);
+      rig.rotation.z = 0;
+      rig.position.y = 0.02 * t;
+      if (p.saveKind === 'catch') {
+        // Secure catch: crouch a little and hug the ball into the chest.
+        rig.rotation.x = 0.22 * t;
+        armL.rotation.set(-1.05 * t, 0, 0.35 * t);
+        armR.rotation.set(-1.05 * t, 0, -0.35 * t);
+        legL.rotation.x = 0.18 * t;
+        legR.rotation.x = 0.18 * t;
+        head.rotation.x = 0.12 * t;
+      } else {
+        // Parry: both arms push the ball away in front of the body.
+        rig.rotation.x = 0.10 * t;
+        armL.rotation.set(-1.35 * t, 0, 0.55 * t);
+        armR.rotation.set(-1.35 * t, 0, -0.55 * t);
+        legL.rotation.x = 0.08 * t;
+        legR.rotation.x = -0.05 * t;
+      }
+    } else if (p.isGK && speed < 1.2 && !p._hasBall && !p.celebrate && !p.dejected) {
+      // Ready stance between shots: keeper on his toes with arms out wide.
+      rig.rotation.x = 0.14;
+      rig.rotation.z = 0;
+      armL.rotation.set(-0.35, 0, -0.5);
+      armR.rotation.set(-0.35, 0, 0.5);
+    }
+
+    // ---- Header: jump and snap the head at the ball ----
+    if (!p.isGK && p.headerTimer > 0) {
+      const jump = 0.22 * Math.sin(clampNum((0.4 - p.headerTimer) / 0.2, 0, 1) * Math.PI);
+      rig.position.y = jump;
+      head.rotation.x = -0.35;
+      armL.rotation.set(armL.rotation.x, 0, -0.55);
+      armR.rotation.set(armR.rotation.x, 0, 0.55);
     }
 
     if (p.celebrate && p.celebrateMode === 'slide') {

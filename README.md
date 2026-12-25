@@ -20,8 +20,9 @@ Any static file server works too (for example `npx serve .` or `python -m http.s
 - **Player Career Mode** — build a pro from four origins, each with a three-chapter backstory, an origin trait and a personal rival. Pick your national team in setup (48 nations across 6 continents). Play matches as your pro (or simulate), earn attribute points (AP), upgrade attributes, master your playstyle, make story decisions, chase milestones, win the Ballon d'Or, answer national team call-ups and pick your next club from contract offers at the end of each season. Customise your pro's look — skin tone, hair colour and style, boots, accessory and shirt number — from the shirt button in the top bar.
 - **World Cup** — pick one of 16 national teams, get drawn into one of four seeded groups and lead your nation through three group matchdays, the quarter-finals, the semi-finals and the final. Play or simulate every match. Every match earns attribute points (AP); spend them to make your squad stronger.
 - **Freeplay** — any club against any club, any playstyle, three difficulty levels, 2–6 minute matches and a choice of **Authentic** or **Competitive** gameplay preset. Nothing is saved to a league.
-- **Goalkeeper Mode** — take the gloves for any club. You control only your goalkeeper with a close player camera behind your own goal (not the TV broadcast), a left stick to move him inside the box and a **SAVE stick on the right** that sets the direction you dive: push towards the ball to save, up for high shots, down for low. Your Personality and Goalkeeping PlayStyles (Far Reach, Footwork, Rush Out…) apply to your keeper. With the ball, PASS rolls it out and PUNT (or `F`) clears it long.
-- **Goalkeeper career** — choose Goalkeeper (GK) as your position in Player Career. Live matches are played in Goalkeeper mode, and they are the **only** matches in the game where the opponents are much stronger than your team (+8 to every opponent attribute and Legend difficulty). Simulated matches use the normal teams. The season target for a keeper counts clean sheets.
+- **Goalkeeper Mode** — take the gloves for any club. You control only your goalkeeper with a close player camera behind your own goal (not the TV broadcast), a left stick to move him inside the box and a **SAVE stick on the right** that sets the direction you dive: push towards the ball to save, up for high shots, down for low. Your Personality and Goalkeeping PlayStyles (Far Reach, Footwork, Rush Out…) apply to your keeper. Your rating drops every time you concede and rises with saves. With the ball, PASS rolls it out and PUNT (or `F`) clears it long.
+- **Goalkeeper career** — choose Goalkeeper (GK) as your position in Player Career. Live matches are played in Goalkeeper mode, and they are the **only** matches in the game where the opponents are much stronger than your team (+8 to every opponent attribute and Legend difficulty). Simulated matches use the normal teams. The season target for a keeper counts clean sheets. In the development tab, goalkeepers also train their **Goalkeeper** attributes: Diving, Handling, Reflexes, Kicking and Positioning.
+- **Defender Mode** — control your club's best defender for a full match. The opponent is stronger in live play only: every opponent attribute gets +6 and the difficulty is Legend. Your rating rises with every successful tackle and drops when you concede or when you are **out of position** for too long (the HUD shows an OUT OF POSITION tag). Player Career defenders get the same live-only opponent boost; simulated matches stay normal.
 
 ## The world
 
@@ -49,9 +50,11 @@ Any static file server works too (for example `npx serve .` or `python -m http.s
 ## FC-style gameplay
 
 - **Two presets** — *Authentic* uses position-first AI, fewer automatic tackles, realistic keeper rebounds and more manual defending. *Competitive* is faster and more direct: quicker passing, sharper keeper rebounds and direct control. Manager and Player Career always use Authentic; Freeplay lets you pick.
-- **Shot types** — four shot buttons: SHOOT (`F`) is the balanced normal shot; CURVE (`G`) bends the ball around the keeper; POWER (`H`) is faster but less accurate; CHIP (`T`) lofts the ball over a keeper who has rushed off his line.
+- **Shot types** — four shot buttons: SHOOT (`F`) is the balanced normal shot; CURVE (`G`) bends the ball around the keeper; POWER (`H`) is faster but less accurate; CHIP (`T`) lofts the ball over a keeper who has rushed off his line. Shots are slower than before, so keepers and defenders get a fair chance to react.
+- **Corners, headers and volleys** — a corner is crossed high into the box. When the ball is in the air near one of your players, press SHOOT: a high ball becomes a **header**, a lower ball becomes a **volley**. AI team-mates also attack corners with headers and volleys, and defenders can clear a cross the same way. On a corner, press PASS to cross towards the best attacker in the box.
 - **Timed finishing** — hold any shot button (`F`, `G`, `H` or `T`, or SHOOT / CURVE / POWER / CHIP on touch) to charge, then release inside the green zone on the charge bar for a much more accurate shot. Release late or early and the shot is less accurate.
-- **Goalkeepers** — keepers are beatable: they save fewer shots, parry more rebounds and can only reach a ball within their height. When an opponent runs at goal in shooting range, the keeper rushes off his line to close the angle and can smother the ball at the attacker's feet. Better keepers come out earlier and read more of a curve.
+- **Goalkeepers** — keepers are beatable: they save fewer shots, parry more rebounds and can only reach a ball within their height. When an opponent runs at goal in shooting range, the keeper rushes off his line to close the angle and can smother the ball at the attacker's feet. Better keepers come out earlier and read more of a curve. **Goalkeeper attributes** now drive keeper play: **Diving** (dive reach and dive speed), **Handling** (catching and holding the ball), **Reflexes** (reaction and close-range saves), **Kicking** (clearance and distribution power) and **Positioning** (reading the shot and standing saves). Every player has them, they are shown under the **Goalkeeper** category in Player Career development, and they raise a goalkeeper's overall. Save animations are richer: keepers stretch into full dives, hug catches and push parries, and hold a ready stance between shots (also in replays).
+- **Live ratings** — the HUD shows the rating of the player you control and pops a green or red `+0.3` / `−0.4` beside it when the rating changes. A keeper's rating goes down when conceding and up with saves. A defender's rating goes up for successful tackles, down when conceding and down while out of position. Outfield players lose rating for cards and missed shots and gain it for goals, assists, key passes, tackles, interceptions and blocks.
 - **Through balls** — `V` or `Shift` + `Space` (THRU on touch) plays the ball into space ahead of a runner instead of to feet.
 - **Attacking movement** — wingers curve their runs inside, central midfielders underlap, and the AI presses and intercepts according to the preset.
 - **Camera settings (FC 26 style)** — pick a camera in **Camera settings** (from the camera button in the top bar, the Freeplay setup screen, or the pause menu in any match). There are eight cameras: **Tele Broadcast** (default), **Broadcast**, **Tactical**, **Co-op**, **Classic**, **Dynamic**, **Pro** (stays close to the player you control) and **End to End** (high behind your goal, following play from end to end). Every camera pans with the ball and zooms in near either penalty box. Switch **Custom Camera Settings** to *Custom* to unlock FC-style sliders: **Height** and **Zoom** (0–20), **Far Side Focus** (0–10, side-on cameras), **Pro Camera Zoom / Speed / Swing** (0–20, Pro camera only), and **Power Shot Zoom** (zoom in a little while you charge a POWER shot). Default mode ignores the sliders and uses the camera's standard values. The pause menu opens the panel beside the live pitch so changes preview at once; *Reset to default* restores the standard values. Settings are saved with the rest of your progress.
@@ -87,7 +90,7 @@ On touch screens in Goalkeeper mode the left stick is shown bottom-left and the 
 | `G` hold, release | Curve shot — bends around the keeper |
 | `H` hold, release | Power shot — faster but less accurate |
 | `T` hold, release | Chip shot — lofts over a rushing keeper |
-| `F` tap | Slide tackle (without ball) |
+| `F` tap | Slide tackle (without ball) · header or volley when the ball is in the air near you |
 | `Q` | Switch player (Manager / Freeplay) |
 | `Esc` / `P` | Pause |
 | `M` | Sound on/off |
@@ -99,7 +102,7 @@ The side-on cameras (Tele Broadcast, Broadcast, Tactical, Co-op, Classic, Dynami
 
 ## Saving
 
-Progress is saved automatically in `localStorage` under `polyfc-save-v1` (manager career, player career, World Cup, settings, your player look, Personality and PlayStyles, Goalkeeper mode setup and freeplay setup).
+Progress is saved automatically in `localStorage` under `polyfc-save-v1` (manager career, player career, World Cup, settings, your player look, Personality and PlayStyles, Goalkeeper mode setup, Defender mode setup and freeplay setup).
 
 The repository root is the website root, so a push to `main` updates the GitHub Pages site.
 
@@ -128,7 +131,7 @@ polyfc/
 ```bash
 node tools/smoke.mjs match|manager|career|all   # headless engine + mode checks
 node tools/check-sack.mjs                      # mid-season sacking review check
-node tools/check-fc-features.mjs               # presets, shot types, keeper rushing, goal celebrations, goal replay, camera settings, character look, fouls/cards/penalties, Personality + PlayStyles, Goalkeeper mode and Goalkeeper career
+node tools/check-fc-features.mjs               # presets, shot types, keeper rushing, goal celebrations, goal replay, camera settings, character look, fouls/cards/penalties, Personality + PlayStyles, Goalkeeper mode and career, Goalkeeper attributes, live ratings, corners with headers/volleys, Defender mode
 node tools/check-world-cup.mjs                 # World Cup draw, bracket, penalties, AP and saves
 node tools/check-career-national.mjs           # Ballon d'Or, call-ups, continental cups, fame migration
 SEEDS=2 MINUTES=4 node tools/style-matrix.mjs  # playstyle balance matrix

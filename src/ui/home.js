@@ -141,6 +141,19 @@ export function homeScreen(app) {
         </ul>
         <div class="mode-cta"><button class="btn btn-lime btn-block" data-action="go-gk">${icon('glove', 16)} Go in goal</button></div>
       </article>
+
+      <article class="mode-card def" style="--mc:#6FE3A1">
+        <div class="mode-top"><span class="mode-ico">${icon('shield', 24)}</span><span class="mode-kicker">Defender Mode</span></div>
+        <h3>Hold the line.<br>Win the duel.</h3>
+        <p>You control your club's best defender while your team-mates are AI. The opponent is stronger here, so read the danger, win your tackles and keep your shape.</p>
+        <ul class="mode-list">
+          <li>${icon('check', 14)} Legend difficulty and a +6 boost for the opponent</li>
+          <li>${icon('check', 14)} Your rating rises with every tackle you win</li>
+          <li>${icon('check', 14)} Out of position or conceded goal? Your rating drops</li>
+          <li>${icon('check', 14)} Your Personality and PlayStyles apply to your defender</li>
+        </ul>
+        <div class="mode-cta"><button class="btn btn-lime btn-block" data-action="go-def">${icon('shield', 16)} Stand at the back</button></div>
+      </article>
     </section>
 
     <section class="home-section">
@@ -255,9 +268,90 @@ export function gkSetupScreen(app) {
 }
 
 // ---------------------------------------------------------------------------
-// Freeplay setup
+// Defender mode setup
 // ---------------------------------------------------------------------------
 
+export function defState(app) {
+  const d = app.save.def ?? {};
+  const clubId = CLUBS[d.clubId] ? d.clubId : 'liverpool';
+  let oppId = CLUBS[d.oppId] && d.oppId !== clubId ? d.oppId : (clubId !== 'man-utd' ? 'man-utd' : 'liverpool');
+  const minutes = [2, 3, 4, 6].includes(Number(d.minutes)) ? Number(d.minutes) : 4;
+  return { clubId, oppId, minutes };
+}
+
+export function defSetupScreen(app) {
+  const df = defState(app);
+  const club = CLUBS[df.clubId];
+  const opp = CLUBS[df.oppId];
+  const tile = (c, selected, action, otherId) => {
+    const isOther = c.id === otherId;
+    return `<button class="club-tile ${selected ? 'selected' : ''} ${isOther ? 'is-other' : ''}" data-action="${action}" data-club="${c.id}" title="${isOther ? 'Swap sides' : `Pick ${c.shortName}`}">
+      ${crest(c.id, 44)}
+      <span class="club-tile-body">
+        <b>${esc(c.shortName)}</b>
+        <span class="club-tile-sub">${esc(c.nickname)}</span>
+        <span class="club-tile-meta">${stylePill(c.playstyle)}</span>
+      </span>
+      ${selected ? `<span class="tile-check">${icon('check', 14)}</span>` : ''}
+    </button>`;
+  };
+  return `<div class="setup">
+    <div class="page-head">
+      <button class="btn btn-ghost btn-sm" data-action="nav-home">${icon('arrowLeft', 15)} Home</button>
+      <div>
+        <div class="kicker">Defender mode</div>
+        <h1>Hold the line</h1>
+        <p class="page-sub">You control your club's best defender while the rest of your team is AI. The opponent is stronger in this mode: Legend difficulty and a +6 squad boost.</p>
+      </div>
+    </div>
+    <div class="setup-grid">
+      <div class="setup-main">
+        <section class="panel">
+          <div class="panel-head"><h2>${icon('home', 18)} Your club</h2><span class="panel-hint">${esc(club.stadium)} · ${esc(club.motto)}</span></div>
+          <div class="club-grid">${CLUB_LIST.map((c) => tile(c, c.id === df.clubId, 'def-club', df.oppId)).join('')}</div>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><h2>${icon('swords', 18)} Opponent</h2><span class="panel-hint">${esc(opp.managerAI.name)} · ${esc(opp.stadium)}</span></div>
+          <div class="club-grid">${CLUB_LIST.map((c) => tile(c, c.id === df.oppId, 'def-opp', df.clubId)).join('')}</div>
+        </section>
+      </div>
+      <aside class="setup-side">
+        <div class="match-card panel">
+          <div class="match-card-teams">
+            <div class="mc-team"><span class="mc-tag">You</span>${crest(club.id, 76)}<b>${esc(club.shortName)}</b><span class="mc-code">${esc(club.code)}</span></div>
+            <span class="mc-vs">${icon('swords', 18)}</span>
+            <div class="mc-team"><span class="mc-tag ghost">Opponent</span>${crest(opp.id, 76)}<b>${esc(opp.shortName)}</b><span class="mc-code">${esc(opp.code)}</span></div>
+          </div>
+          <div class="gk-howto">
+            <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span>move your defender</span> · <kbd>Shift</kbd> sprint</div>
+            <div><kbd>Space</kbd> <span>lunge tackle</span> · tap <kbd>F</kbd> <span>slide tackle</span></div>
+            <div><kbd>Space</kbd> <span>call for the pass when a team-mate has the ball</span></div>
+            <div><kbd>V</kbd> <span>through ball</span> · hold <kbd>F</kbd> <span>shoot when you get forward</span></div>
+          </div>
+
+          <div class="opt-block">
+            <label class="opt-label">Opponent strength</label>
+            <div class="seg"><button class="seg-btn selected" type="button" disabled>Legend · +6 squad boost</button></div>
+            <p class="opt-desc">The other team is faster, sharper and stronger than usual. Your AI team-mates stay at normal strength.</p>
+          </div>
+
+          <div class="opt-block">
+            <label class="opt-label">Match length</label>
+            <div class="seg">${[2, 3, 4, 6].map((m) => `<button class="seg-btn ${df.minutes === m ? 'selected' : ''}" data-action="def-min" data-value="${m}">${m} min</button>`).join('')}</div>
+            <p class="opt-desc">Real-time minutes. A 4-minute match is the full PolyFC experience.</p>
+          </div>
+
+          <div class="trait-note">${icon('spark', 13)} Win a tackle and your rating goes up. Drift out of your defensive spot or concede a goal and it goes down. In the air from a corner? Press a shoot key for a header or volley. Your Personality and PlayStyles apply to your defender.</div>
+          <button class="btn btn-lime btn-xl btn-block" data-action="def-start">${icon('shield', 18)} Take your place at the back</button>
+        </div>
+      </aside>
+    </div>
+  </div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Freeplay setup
+// ---------------------------------------------------------------------------
 export function freeplayState(app) {
   const fp = app.save.freeplay;
   const club = CLUBS[fp.clubId] ?? CLUBS.liverpool;

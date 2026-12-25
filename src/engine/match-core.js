@@ -30,7 +30,7 @@ export class MatchCore {
       id: 'pro', aiSpeed: 1, aiReaction: 1, aiAccuracy: 1, aiPress: 1, userAssist: 1,
     };
     this.preset = getPreset(config.preset);
-    this.userControl = config.userControl ?? 'team'; // 'team' | 'pro' | 'ai'
+    this.userControl = config.userControl ?? 'team'; // 'team' | 'pro' | 'ai' | 'gk'
     this.userIsHome = config.userIsHome !== false;
     this.rivalryName = config.rivalryName ?? null;
     this.seed = config.seed ?? 1;
@@ -240,6 +240,9 @@ export class MatchCore {
       players: this.players.map((p) => ({
         id: p.id, x: p.x, z: p.z, vx: p.vx, vz: p.vz, dirX: p.dirX, dirZ: p.dirZ,
         kickTimer: p.kickTimer, slideTimer: p.slideTimer, diveTimer: p.diveTimer, diveDirX: p.diveDirX,
+        divePower: p.divePower, diveUp: p.diveUp, diveDirZ: p.diveDirZ,
+        saveTimer: p.saveTimer, saveKind: p.saveKind, saveDirX: p.saveDirX, saveHigh: p.saveHigh,
+        headerTimer: p.headerTimer,
       })),
     });
     const keepFrom = this.time - REPLAY_KEEP;
@@ -301,6 +304,7 @@ export class MatchCore {
     b.owner = null; b.inPass = false; b.isShot = false;
     b.passTeam = null; b.passTargetId = null; b.passFromId = null; b.passKind = null;
     b.passTargetX = 0; b.passTargetZ = 0;
+    b.isCornerCross = false; b.aerialRolls = null;
     b.shotBy = null; b.shotTeam = null; b.assistCandidate = null;
     b.pickupLockId = null; b.lastSavedSeq = null;
     b.lastTouchTeam = null; b.lastTouchId = null;
@@ -320,7 +324,11 @@ export class MatchCore {
         p.dirX = 0; p.dirZ = dir;
         p.lungeTimer = 0; p.slideTimer = 0; p.slideResolved = false; p.slideSucceeded = false;
         p.lungeResolved = false; p.stunTimer = 0; p.tackleCooldown = 0; p.kickTimer = 0;
-        p.diveTimer = 0; p.divePower = 0; p.diveUp = 0; p.diveCooldown = 0; p.holdTimer = 0; p.controlUntil = 0; p.receivedAt = -10;
+        p.diveTimer = 0; p.divePower = 0; p.diveUp = 0; p.diveDirZ = 0; p.diveCooldown = 0;
+        p.saveTimer = 0; p.saveKind = null; p.saveDirX = 0; p.saveHigh = false;
+        p.headerTimer = 0; p.aerialCooldown = 0;
+        p.outOfPosition = false; p.misTimer = 0; p.ratingTick = 0;
+        p.holdTimer = 0; p.controlUntil = 0; p.receivedAt = -10;
         p.celebrate = false; p.celebrateMode = null; p.celebrateTX = 0; p.celebrateTZ = 0; p.dejected = false;
         p.shotReadTimer = 0; p.shotSeqSeen = null;
         p.decisionTimer = 0.2 + this.rng() * 0.3;
@@ -462,7 +470,56 @@ export class MatchCore {
     const pt = this.getPossTeam();
     if (pt !== null) this.teams[pt].stats.possession += dt;
 
+    this.updateDefenderPosition(dt);
     this.updateActiveSelection(false);
+  }
+
+  /**
+   * Defender mode: the user's defender must hold his station while the team
+   * defends. Staying far out of position for a while costs rating points.
+   */
+  updateDefenderPosition(dt) {
+    const p = this.proPlayer;
+    if (!p || this.userControl !== 'pro' || p.role !== 'DEF' || p.isGK) return;
+    if (this.phase !== 'play' || p.sentOff || this.setPiece) {
+      p.outOfPosition = false; p.misTimer = 0; p.ratingTick = 0;
+      return;
+    }
+    const team = this.teams[p.teamIndex];
+    if (this.getPossTeam() === p.teamIndex) {
+      p.outOfPosition = false; p.misTimer = 0; p.ratingTick = 0;
+      return;
+    }
+    const target = this.formationTarget(p, false, team);
+    // A defender is also fine if he holds a sensible spot on the defensive
+    // line, even when the man-marking target has been dragged wide.
+    const dir = team.attackDir;
+    const ownGoalZ = -dir * FIELD.halfL;
+    const ballProg = clamp((this.ball.z - ownGoalZ) * dir, 0, FIELD.halfL * 2);
+    const lineZ = ownGoalZ + dir * clamp(ballProg - 12, 6, 30);
+    const lineX = (BASE_X[p.role]?.[p.slot] ?? 0) * 0.86 + this.ball.x * 0.3;
+    const dFormation = Math.hypot(p.x - target.x, p.z - target.z);
+    const dLine = Math.hypot(p.x - lineX, p.z - lineZ);
+    const d = Math.min(dFormation, dLine);
+    const ballD = Math.hypot(p.x - this.ball.x, p.z - this.ball.z);
+    // Chasing the ball is fine; drifting away from the line with the ball far
+    // away is not. One second of grace before the rating starts to drop.
+    if (d > 10.5 && ballD > 3.4) p.misTimer = Math.min(3, (p.misTimer ?? 0) + dt);
+    else p.misTimer = Math.max(0, (p.misTimer ?? 0) - dt * 1.5);
+    const out = p.misTimer > 1.0;
+    if (out) {
+      p.stats.misposition = Math.min(10, (p.stats.misposition ?? 0) + dt);
+      p.ratingTick = (p.ratingTick ?? 0) + dt;
+    } else {
+      p.ratingTick = 0;
+    }
+    if (out !== p.outOfPosition) {
+      p.outOfPosition = out;
+      this.recalcRating(p);
+    } else if (out && p.ratingTick >= 0.6) {
+      p.ratingTick = 0;
+      this.recalcRating(p);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -682,6 +739,9 @@ export class MatchCore {
       if (p.kickTimer > 0) p.kickTimer = Math.max(0, p.kickTimer - dt);
       if (p.diveTimer > 0) p.diveTimer = Math.max(0, p.diveTimer - dt);
       if (p.diveCooldown > 0) p.diveCooldown = Math.max(0, p.diveCooldown - dt);
+      if (p.saveTimer > 0) p.saveTimer = Math.max(0, p.saveTimer - dt);
+      if (p.headerTimer > 0) p.headerTimer = Math.max(0, p.headerTimer - dt);
+      if (p.aerialCooldown > 0) p.aerialCooldown = Math.max(0, p.aerialCooldown - dt);
       if (p.shotReadTimer > 0) p.shotReadTimer = Math.max(0, p.shotReadTimer - dt);
     }
     if (this.foulCooldown > 0) this.foulCooldown = Math.max(0, this.foulCooldown - dt);
@@ -698,7 +758,8 @@ export class MatchCore {
     let r;
     if (p.isGK) {
       // Cap the saves bonus so a busy keeper does not auto-win MOTM every match.
-      r = 6.1 + Math.min(s.saves, 8) * 0.26 + s.passesCompleted * 0.018 - conceded * 0.34 + (s.blocks ?? 0) * 0.05;
+      // Every goal conceded costs the keeper rating straight away.
+      r = 6.25 + Math.min(s.saves, 8) * 0.30 + s.passesCompleted * 0.018 - conceded * 0.45 + (s.blocks ?? 0) * 0.05;
     } else {
       r = 6.0
         + s.goals * goalRatingWeight(p)
@@ -707,10 +768,13 @@ export class MatchCore {
         + s.shotsOnTarget * 0.1
         - Math.max(0, s.shots - s.shotsOnTarget) * 0.035
         + Math.min(s.passesCompleted, 50) * 0.014
-        + s.tackles * 0.13
+        + s.tackles * (p.role === 'DEF' ? 0.17 : 0.13)
         + s.interceptions * 0.11
         + (s.blocks ?? 0) * 0.06;
-      if (p.role === 'DEF' && conceded === 0) r += 0.22;
+      if (p.role === 'DEF') {
+        r -= conceded * 0.24;
+        r -= Math.min(s.misposition ?? 0, 10) * 0.04;
+      }
     }
     // Discipline: a booking or a red card costs rating points.
     r -= (p.sentOff ? 0.8 : 0) + (p.yellow ? 0.2 : 0);

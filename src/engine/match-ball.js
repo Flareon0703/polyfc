@@ -1,7 +1,7 @@
 // Ball physics, goals, saves, posts, out-of-bounds restarts and pickups for the
 // live match engine. Methods are mixed into MatchEngine.prototype by match.js.
 
-import { FIELD, clamp, keeperSkill, pointSegment } from './match-helpers.js';
+import { FIELD, clamp, keeperSkill, pointSegment, gkAttr } from './match-helpers.js';
 import {
   blockChance, receiveReachBonus, interceptRadiusBonus, gkReachBonus, gkStandingBonus,
   gkDiveReachBonus, gkPickupRadiusBonus, gkSaveChanceBonus, wantsThrowIn,
@@ -76,6 +76,8 @@ export default {
 
     // A defender with the Block PlayStyle can throw himself in front of a shot.
     this.tryBlocks();
+    // Attackers can head or volley a cross/lofted pass before it lands.
+    this.tryAerialShots();
     this.checkGoalkeeperSaves();
     if (b.owner) return;
 
@@ -140,21 +142,27 @@ export default {
     const onTarget = Math.abs(pred.x) <= FIELD.goalHalfW + 0.35 && pred.y <= FIELD.goalH + 0.3 && pred.y >= -1.5;
     if (!onTarget) return;
 
-    const def = gk.attrs.defending ?? 70;
+    // Goalkeeper attributes shape every save: diving reaches further, handling
+    // adds safe hands, reflexes react to close shots, positioning covers the
+    // right spot and kicking is used when he distributes (passTo/clearBall).
+    const gkDiving = gkAttr(gk, 'gkDiving');
+    const gkHandling = gkAttr(gk, 'gkHandling');
+    const gkReflexes = gkAttr(gk, 'gkReflexes');
+    const gkPositioning = gkAttr(gk, 'gkPositioning');
     const speed = Math.hypot(b.vx, b.vz, b.vy);
     const hd = Math.hypot(b.x - gk.x, b.z - gk.z);
     const isUserGk = this.userControl === 'gk' && gk === this.teams[0].gk;
-    let reach = 1.1 + (def - 60) * 0.010 + (speed > 27 ? 0.18 : 0) + gkReachBonus(gk);
-    let vertReach = 2.0 + (def - 60) * 0.005 + (speed > 24 ? 0.12 : 0);
+    let reach = 1.05 + (gkDiving - 60) * 0.010 + (gkPositioning - 60) * 0.004 + (speed > 27 ? 0.18 : 0) + gkReachBonus(gk);
+    let vertReach = 1.95 + (gkDiving - 60) * 0.006 + (speed > 24 ? 0.12 : 0);
     if (isUserGk) {
       // Your keeper saves with his hands, his body and the direction he dives.
       // A dive towards the ball adds reach (and height when the stick is pushed
       // up); standing still only covers the middle of the goal.
-      reach = 1.25 + (def - 60) * 0.008 + gkReachBonus(gk) + gkStandingBonus(gk);
-      vertReach = 2.05;
+      reach = 1.15 + (gkPositioning - 60) * 0.012 + (gkDiving - 60) * 0.006 + (gkHandling - 60) * 0.003 + gkReachBonus(gk) + gkStandingBonus(gk);
+      vertReach = 2.05 + (gkDiving - 60) * 0.003;
       if (gk.diveTimer > 0) {
-        reach += 0.55 + (gk.divePower ?? 0) * 0.6 + gkDiveReachBonus(gk);
-        vertReach += 0.35 + (gk.diveUp ?? 0) * 1.0;
+        reach += 0.50 + (gk.divePower ?? 0) * 0.6 + (gkDiving - 60) * 0.010 + gkDiveReachBonus(gk);
+        vertReach += 0.35 + (gk.diveUp ?? 0) * 1.0 + (gkDiving - 60) * 0.003;
       }
     }
     if (hd > reach) return;
@@ -174,20 +182,27 @@ export default {
     const readX = readPred ? readPred.x : pred.x;
     const wrongFooted = Math.min(Math.abs(readX - pred.x), 1.2);
 
-    let chance = 0.78 + (def - 68) * 0.007;
+    let chance = 0.68 + (gkReflexes - 68) * 0.008 + (gkHandling - 68) * 0.004 + (gkPositioning - 68) * 0.004;
     chance -= clamp((speed - 19) * 0.011, 0, 0.26);
     chance -= (Math.abs(pred.x) / FIELD.goalHalfW) * 0.13;
-    chance -= wrongFooted * 0.12;
+    chance -= wrongFooted * clamp(0.12 - (gkPositioning - 60) * 0.0008, 0.04, 0.16);
     chance -= clamp(hd / Math.max(reach, 0.1), 0, 1) * 0.04;
-    chance += (1 - clamp(pred.t, 0, 0.8)) * 0.04;
+    // Sharp reflexes give a keeper a better chance on close-range shots.
+    chance += (1 - clamp(pred.t, 0, 0.8)) * (0.04 + Math.max(0, gkReflexes - 70) * 0.002);
     if (gk.teamIndex === 1) chance *= Math.sqrt(this.diff.aiAccuracy);
     else chance /= Math.sqrt(this.diff.aiAccuracy);
     chance += gkSaveChanceBonus(gk, { speed, shotRange: b.shotRange ?? 99 });
-    chance = clamp(chance, 0.22, 0.92);
+    chance = clamp(chance, 0.22, 0.93);
 
+    // The dive animation starts on every attempt, saved or not.
     const wasDiving = gk.diveTimer > 0.08;
-    gk.diveTimer = Math.max(gk.diveTimer, 0.38);
-    if (!wasDiving) gk.diveDirX = Math.sign(readX - gk.x) || 1;
+    if (!wasDiving) {
+      gk.diveDirX = Math.sign(readX - gk.x) || 1;
+      gk.diveDirZ = 0;
+      gk.divePower = clamp(hd / Math.max(reach, 0.1), 0.4, 1);
+      gk.diveUp = clamp((pred.y - 0.7) / 1.6, 0, 1);
+    }
+    gk.diveTimer = Math.max(gk.diveTimer, 0.42);
 
     if (this.rng() >= chance) return;
 
@@ -195,7 +210,13 @@ export default {
     defTeam.stats.saves++;
     this.recalcRating(gk);
 
-    const canCatch = this.rng() < clamp((0.56 - (speed - 19) * 0.014) * (this.preset?.keeperCatch ?? 1), 0.2, 0.78);
+    const canCatch = this.rng() < clamp((0.40 + (gkHandling - 70) * 0.010 - (speed - 19) * 0.012) * (this.preset?.keeperCatch ?? 1), 0.15, 0.86);
+    // Save pose: a clean catch hugs the ball, a parry pushes it away.
+    gk.saveTimer = canCatch ? 0.70 : 0.55;
+    gk.saveKind = canCatch ? 'catch' : 'parry';
+    gk.saveDirX = Math.sign(pred.x - gk.x) || 1;
+    gk.saveHigh = pred.y > 1.2;
+    gk.diveTimer = Math.max(gk.diveTimer, 0.50);
     if (canCatch) {
       this.giveBall(gk, 'save');
       gk.holdTimer = 0.9;
@@ -288,6 +309,13 @@ export default {
       this.recalcRating(scorer);
     }
 
+    // Conceding hurts the keeper and the defenders at once, so the rating
+    // drops on the HUD the moment the goal goes in.
+    const conceding = this.teams[1 - teamIndex];
+    for (const p of conceding.players) {
+      if (p.isGK || p.role === 'DEF') this.recalcRating(p);
+    }
+
     const goal = {
       type: 'goal',
       team: teamIndex,
@@ -349,6 +377,8 @@ export default {
     for (const p of this.players) {
       p.vx = 0; p.vz = 0; p.sprinting = false;
       p.lungeTimer = 0; p.slideTimer = 0; p.stunTimer = 0; p.kickTimer = 0; p.diveTimer = 0;
+      p.saveTimer = 0; p.saveKind = null; p.headerTimer = 0;
+      p.outOfPosition = false; p.misTimer = 0; p.ratingTick = 0;
       p.controlUntil = 0;
       if (p.teamIndex === teamIndex) {
         p.celebrate = true;
@@ -423,6 +453,8 @@ export default {
     b.vx = 0; b.vy = 0; b.vz = 0; b.curve = 0;
     b.x = x; b.z = z; b.y = FIELD.ballR;
     b.pickupLockId = null;
+    b.isCornerCross = false;
+    b.aerialRolls = null;
     b.lastTouchTeam = null;
     b.lastTouchId = null;
   },
@@ -514,15 +546,38 @@ export default {
     }
     if (!taker) return;
 
-    for (const o of this.teams[1 - teamIndex].outfield) {
-      const dx = o.x - bx;
-      const dz = o.z - bz;
-      const d = Math.hypot(dx, dz) || 1;
-      if (d < 3.4) {
-        const push = 3.4 - d;
-        o.x = clamp(o.x + (dx / d) * push, -halfW + 1, halfW - 1);
-        o.z = clamp(o.z + (dz / d) * push, -halfL + 1, halfL - 1);
+    // Set-piece routine: attackers take their stations in and around the box
+    // and defenders pick up their posts, so the cross has real targets.
+    for (const p of t.outfield) {
+      if (p === taker) continue;
+      if (p.role === 'FWD') {
+        p.x = p.slot === 0 ? -2.6 : 2.8;
+        p.z = dir * (halfL - (p.slot === 0 ? 5.2 : 7.2));
+      } else if (p.role === 'MID') {
+        p.x = p.slot === 0 ? 0.4 : p.slot === 1 ? -6.6 : 6.4;
+        p.z = dir * (halfL - (p.slot === 0 ? 10.5 : 13.5));
+      } else {
+        p.x = p.slot === 0 ? -8 : 8;
+        p.z = dir * (halfL - 17);
       }
+      p.x = clamp(p.x, -halfW + 1, halfW - 1);
+      p.z = clamp(p.z, -halfL + 1.2, halfL - 1.2);
+      p.vx = 0; p.vz = 0;
+    }
+    for (const o of this.teams[1 - teamIndex].outfield) {
+      if (o.role === 'FWD') {
+        o.x = o.slot === 0 ? -2.2 : 2.6;
+        o.z = oppGoalZ - dir * (5.2 + o.slot * 1.3);
+      } else if (o.role === 'MID') {
+        o.x = o.slot === 0 ? -4.8 : 5.4;
+        o.z = oppGoalZ - dir * (7.6 + o.slot * 0.8);
+      } else {
+        o.x = o.slot === 0 ? -1.6 : 1.8;
+        o.z = oppGoalZ - dir * (o.slot === 0 ? 1.6 : 2.8);
+      }
+      o.x = clamp(o.x, -halfW + 1, halfW - 1);
+      o.z = clamp(o.z, -halfL + 1.2, halfL - 1.2);
+      o.vx = 0; o.vz = 0;
     }
 
     this.placeBall(bx, bz);
@@ -534,7 +589,7 @@ export default {
     this.giveBall(taker, 'corner');
     taker.controlUntil = this.time + 0.32;
     taker.decisionTimer = 0.24;
-    this.setPiece = { type: 'corner', team: teamIndex, takerId: taker.id, until: this.time + 4.2 };
+    this.setPiece = { type: 'corner', team: teamIndex, takerId: taker.id, until: this.time + 5.5 };
     this.emit({ type: 'corner', team: teamIndex });
   },
 
@@ -577,6 +632,32 @@ export default {
     }
   },
 
+  /** AI attackers attack crosses and lofted passes with their head or a volley. */
+  tryAerialShots() {
+    const b = this.ball;
+    if (b.owner || b.isShot || !b.inPass) return;
+    if (b.passKind !== 'cross' && b.passKind !== 'loft') return;
+    if (b.y < 0.6 || b.y > 2.9) return;
+    const active = this.userControl !== 'ai' ? this.activePlayer() : null;
+    if (!b.aerialRolls) b.aerialRolls = {};
+    for (const p of this.players) {
+      if (p.isGK || p.sentOff || p.stunTimer > 0 || (p.aerialCooldown ?? 0) > 0) continue;
+      if (p === active) continue; // the user's player gets the chance to press SHOOT
+      if (p.id === b.passFromId) continue; // the passer cannot head his own cross
+      if (b.passTeam !== null && b.passTeam !== undefined && p.teamIndex !== b.passTeam) continue;
+      if (b.aerialRolls[p.id]) continue;
+      const d = Math.hypot(b.x - p.x, b.z - p.z);
+      if (d > 2.6) continue;
+      const goalDist = Math.abs(p.attackDir * FIELD.halfL - p.z);
+      if (goalDist > 16) continue;
+      b.aerialRolls[p.id] = true;
+      let chance = 0.25 + (p.role === 'FWD' ? 0.2 : 0);
+      if (p.playstyles?.includes('header') || p.playstyles?.includes('aerialfortress')) chance += 0.1;
+      if (this.rng() >= chance) continue;
+      if (this.tryAerialShot(p, 0, true)) return;
+    }
+  },
+
   tryPickups() {
     const b = this.ball;
     if (b.owner) return;
@@ -590,10 +671,17 @@ export default {
       || Math.hypot(b.x - b.passTargetX, b.z - b.passTargetZ) <= 2.5
       || Math.hypot(b.vx, b.vz) < 11;
 
+    const activeUser = this.userControl !== 'ai' ? this.activePlayer() : null;
     const canUse = (p) => {
       if (p.sentOff || p.stunTimer > 0 || p.kickTimer > 0 || p.lungeTimer > 0) return false;
       if (b.pickupLockId === p.id && this.time < b.pickupLockUntil) return false;
-      const maxH = p.isGK ? 1.85 : 2.2;
+      // Do not trap a high cross for the user: leave it in the air so a SHOOT
+      // press can turn it into a header or a volley.
+      if (p === activeUser && b.inPass && b.passKind === 'cross' && b.y > 1.0) return false;
+      // A keeper cannot pluck a high cross or lofted pass out of the air at
+      // full stretch: he can only claim those once they drop to him.
+      let maxH = p.isGK ? 1.85 : 2.2;
+      if (p.isGK && b.inPass && (b.passKind === 'cross' || b.passKind === 'loft')) maxH = 1.05;
       return b.y - FIELD.ballR <= maxH;
     };
 

@@ -1342,6 +1342,10 @@ kbd {
 .dev-note { display: flex; gap: 7px; align-items: flex-start; font-size: 0.8rem; color: var(--muted); line-height: 1.5; margin: 12px 0; }
 .dev-note .ico { margin-top: 2px; color: var(--lime); }
 .dev-lead { font-size: 0.86rem; color: var(--muted); line-height: 1.55; margin: 0 0 14px; }
+.attr-group { margin-top: 14px; }
+.attr-group:first-of-type { margin-top: 0; }
+.attr-group-title { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 800; opacity: 0.65; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
+.attr-group-title::after { content: ''; flex: 1; height: 1px; background: currentColor; opacity: 0.18; }
 .attr-upgrade-list { display: flex; flex-direction: column; gap: 9px; }
 .attr-upgrade { display: grid; grid-template-columns: 92px 1fr 30px auto; gap: 10px; align-items: center; font-size: 0.82rem; }
 .au-name { color: #CFE0D5; }
@@ -2178,12 +2182,22 @@ body.in-match #toast-root { bottom: 110px; }
   -webkit-backdrop-filter: blur(10px);
 }
 .hud-player.is-pro { border-color: rgba(215, 255, 63, 0.5); box-shadow: 0 0 0 1px rgba(215, 255, 63, 0.15); }
-.hp-top { display: flex; align-items: center; gap: 9px; }
+.hp-top { display: flex; align-items: center; gap: 9px; position: relative; }
 .hp-num { width: 34px; height: 34px; border-radius: 10px; background: rgba(215, 255, 63, 0.14); color: var(--lime); display: grid; place-items: center; font-family: var(--font-display); font-weight: 800; flex: none; }
 .hp-id { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .hp-id b { font-family: var(--font-display); font-size: 0.95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hp-id small { font-size: 0.66rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hp-rating { font-family: var(--font-display); font-weight: 800; font-size: 1.3rem; color: var(--lime); flex: none; }
+.hp-delta { position: absolute; right: 0; top: -10px; font-size: 11px; font-weight: 800; opacity: 0; pointer-events: none; white-space: nowrap; }
+.hp-delta.up { color: #9dff5a; }
+.hp-delta.down { color: #ff7a7a; }
+.hp-delta.pop { animation: hudDeltaPop 1.15s ease-out; }
+@keyframes hudDeltaPop {
+  0% { opacity: 0; transform: translateY(5px); }
+  15% { opacity: 1; transform: translateY(0); }
+  65% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-7px); }
+}
 .hp-stamina { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 800; }
 .hp-bar { flex: 1; height: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
 .hp-bar i { display: block; height: 100%; width: 100%; background: var(--lime); border-radius: 99px; transition: width 0.2s; }

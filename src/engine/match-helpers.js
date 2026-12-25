@@ -54,9 +54,42 @@ export function staminaFactor(p) {
   return 0.82 + 0.18 * clamp(p.stamina / 100, 0, 1);
 }
 
-/** How well a keeper reads danger (0.3..1); better defenders read more. */
+export const GK_ATTR_KEYS = ['gkDiving', 'gkHandling', 'gkReflexes', 'gkKicking', 'gkPositioning'];
+
+/** Derive a goalkeeper attribute from the six base attributes when it is missing. */
+function deriveGkAttr(p, key) {
+  const a = p?.attrs ?? {};
+  const def = a.defending ?? 70;
+  const phys = a.physical ?? 65;
+  const pass = a.passing ?? 65;
+  const pace = a.pace ?? 65;
+  let v;
+  switch (key) {
+    case 'gkDiving': v = def * 0.55 + phys * 0.25 + 18; break;
+    case 'gkHandling': v = def * 0.60 + phys * 0.15 + 20; break;
+    case 'gkReflexes': v = def * 0.55 + pace * 0.20 + 20; break;
+    case 'gkKicking': v = pass * 0.75 + phys * 0.20 + 5; break;
+    case 'gkPositioning': v = def * 0.50 + pass * 0.20 + phys * 0.10 + 12; break;
+    default: v = 70;
+  }
+  return clamp(Math.round(v), 25, 99);
+}
+
+/** Goalkeeper attribute (gkDiving, gkHandling, gkReflexes, gkKicking, gkPositioning). */
+export function gkAttr(p, key) {
+  const v = p?.attrs?.[key];
+  if (Number.isFinite(v)) return v;
+  return deriveGkAttr(p, key);
+}
+
+/** How well a keeper reads danger (0.3..1); better positioning and reflexes read more. */
 export function keeperSkill(gk) {
-  return clamp(((gk.attrs?.defending ?? 70) - 58) / 32, 0.3, 1);
+  const a = gk?.attrs ?? {};
+  if (Number.isFinite(a.gkPositioning) || Number.isFinite(a.gkReflexes)) {
+    const avg = (gkAttr(gk, 'gkPositioning') + gkAttr(gk, 'gkReflexes')) / 2;
+    return clamp((avg - 52) / 36, 0.3, 1);
+  }
+  return clamp(((a.defending ?? 70) - 58) / 32, 0.3, 1);
 }
 
 /** Closest distance from a point to a segment, plus the segment parameter t. */
@@ -130,6 +163,12 @@ export function makeRuntimePlayer(src, team, teamIndex, attackDir, slot) {
   for (const [key, value] of Object.entries(src.attrs)) {
     attrs[key] = Math.round(clamp(LIVE_ATTR_BASE + ((value ?? LIVE_ATTR_BASE) - LIVE_ATTR_BASE) * LIVE_ATTR_SPREAD, 25, 97));
   }
+  // Goalkeeper attributes always exist at runtime, even for players from
+  // older squads that only carry the six base attributes.
+  for (const key of GK_ATTR_KEYS) {
+    const raw = Number.isFinite(src.attrs?.[key]) ? src.attrs[key] : deriveGkAttr(src, key);
+    attrs[key] = Math.round(clamp(LIVE_ATTR_BASE + (raw - LIVE_ATTR_BASE) * LIVE_ATTR_SPREAD, 25, 97));
+  }
   let staminaMax = 100 + Math.round(src.staminaBonus ?? 0);
   const isGK = src.role === 'GK';
   // Personality bonuses apply to your one character after the league-average compression.
@@ -173,8 +212,11 @@ export function makeRuntimePlayer(src, team, teamIndex, attackDir, slot) {
     lungeResolved: false,
     stunTimer: 0, tackleCooldown: 0, kickTimer: 0, diveTimer: 0, diveDirX: 0,
     diveDirZ: 0, divePower: 0, diveUp: 0, diveCooldown: 0,
+    saveTimer: 0, saveKind: null, saveDirX: 0, saveHigh: false,
+    headerTimer: 0, aerialCooldown: 0,
     smotherReadyAt: 0, shotSeqSeen: null, shotReadTimer: 0,
     holdTimer: 0, decisionTimer: 0.3, controlUntil: 0, receivedAt: -10,
+    outOfPosition: false, misTimer: 0, ratingTick: 0,
     // Discipline
     yellow: 0, sentOff: false,
     runAmount: 0, runPhase: Math.random() * Math.PI * 2,
@@ -182,7 +224,7 @@ export function makeRuntimePlayer(src, team, teamIndex, attackDir, slot) {
     rating: 6.0,
     stats: {
       goals: 0, assists: 0, shots: 0, shotsOnTarget: 0, passes: 0, passesCompleted: 0,
-      keyPasses: 0, tackles: 0, interceptions: 0, saves: 0, blocks: 0, fouls: 0, touches: 0,
+      keyPasses: 0, tackles: 0, interceptions: 0, saves: 0, blocks: 0, fouls: 0, touches: 0, misposition: 0,
     },
   };
 }

@@ -686,5 +686,207 @@ check('preset competitive', comp.preset.id === 'competitive' && comp.preset.pass
     `ga=${sim.ga} cleanSheets=${st.stats.cleanSheets}`);
 }
 
+// 17. Goalkeeper attributes, slower shots, live ratings, headers/volleys and corners.
+{
+  const gkKeys = ['gkDiving', 'gkHandling', 'gkReflexes', 'gkKicking', 'gkPositioning'];
+  const eng = makeEngine();
+  const gk = eng.teams[1].gk;
+  check('goalkeeper attributes are on every runtime player',
+    gkKeys.every((k) => Number.isFinite(gk.attrs[k])) && eng.players.every((p) => gkKeys.every((k) => Number.isFinite(p.attrs[k]))),
+    gkKeys.map((k) => `${k}=${gk.attrs[k]}`).join(' '));
+
+  // Shots are slower than the old 29-32 m/s AI strikes.
+  const slowEng = makeEngine();
+  slowEng.phase = 'play';
+  slowEng.rng = () => 0.5;
+  const aiShooter = slowEng.teams[1].outfield.find((q) => q.role === 'FWD');
+  aiShooter.x = 0; aiShooter.z = -21; aiShooter.controlUntil = 0;
+  slowEng.giveBall(aiShooter, 'test');
+  slowEng.shoot(aiShooter, 0.6, 0, true, { shotType: 'normal' });
+  const aiShotSpeed = Math.hypot(slowEng.ball.vx, slowEng.ball.vz);
+  check('AI shots are slower', aiShotSpeed < 26, `speed=${aiShotSpeed.toFixed(1)} m/s`);
+}
+
+// Headers and volleys: a high ball is headed, a waist-high ball is volleyed.
+{
+  const eng = makeEngine();
+  eng.phase = 'play';
+  eng.setPiece = null;
+  const p = eng.teams[0].outfield.find((q) => q.role === 'FWD');
+  const b = eng.ball;
+  const place = (y) => {
+    b.owner = null; b.inPass = false; b.isShot = false; b.shotBy = null; b.shotTeam = null;
+    b.vx = 0; b.vy = 0; b.vz = 0; b.curve = 0; b.lastSavedSeq = null; b.passKind = null;
+    b.x = 0; b.z = 26; b.y = y; b.lastTouchTeam = 0; b.lastTouchId = p.id;
+    p.x = 0.7; p.z = 26.4; p.vx = 0; p.vz = 0; p.aerialCooldown = 0; p.stunTimer = 0; p.kickTimer = 0;
+    eng.teams[1].gk.x = 0; eng.teams[1].gk.z = 31.2;
+    eng.drainEvents();
+  };
+  place(1.7);
+  const okHeader = eng.tryAerialShot(p, 0.5, false);
+  const evH = eng.drainEvents().find((e) => e.type === 'shot');
+  const headerSpeed = Math.hypot(eng.ball.vx, eng.ball.vz);
+  place(0.9);
+  const okVolley = eng.tryAerialShot(p, -0.4, false);
+  const evV = eng.drainEvents().find((e) => e.type === 'shot');
+  check('a high ball is headed and a mid-height ball is volleyed',
+    okHeader && evH?.shotType === 'header' && evH?.aerial === 'header' && okVolley && evV?.shotType === 'volley' && evV?.aerial === 'volley'
+    && eng.ball.isShot && eng.ball.shotBy === p.id && headerSpeed < 20,
+    `header=${evH?.shotType}@${headerSpeed.toFixed(1)} volley=${evV?.shotType}`);
+}
+
+// Conceding drops the keeper and defender ratings immediately; a tackle lifts a defender.
+{
+  const eng = makeEngine();
+  eng.phase = 'play';
+  const gk = eng.teams[0].gk;
+  const def = eng.teams[0].outfield.find((q) => q.role === 'DEF');
+  const beforeGk = gk.rating;
+  const beforeDef = def.rating;
+  eng.handleGoal(1);
+  check('conceding drops the keeper and defender ratings',
+    gk.rating < beforeGk && def.rating < beforeDef,
+    `gk ${beforeGk} -> ${gk.rating}, def ${beforeDef} -> ${def.rating}`);
+
+  const eng2 = makeEngine();
+  eng2.phase = 'play';
+  const def2 = eng2.teams[0].outfield.find((q) => q.role === 'DEF');
+  const carrier = eng2.teams[1].outfield.find((q) => q.role === 'MID');
+  eng2.giveBall(carrier, 'test');
+  def2.x = carrier.x; def2.z = carrier.z + 0.5;
+  const before = def2.rating;
+  eng2.stealBall(def2, carrier, 'tackle');
+  check('a successful tackle raises a defender rating',
+    def2.stats.tackles === 1 && def2.rating > before,
+    `rating ${before} -> ${def2.rating}`);
+}
+
+// Defender mode: a pro defender who drifts far from his station loses rating.
+{
+  const userT = team('bayern');
+  const di = userT.players.findIndex((q) => q.role === 'DEF');
+  userT.players[di] = { ...userT.players[di], isPro: true };
+  const eng = new MatchEngine({
+    userTeam: userT, oppTeam: team('man-utd'), minutes: 4, difficultyId: 'pro', difficulty: DIFFICULTIES.pro,
+    preset: 'authentic', userControl: 'pro', userIsHome: true, seed: 12,
+  });
+  eng.phase = 'play';
+  eng.setPiece = null;
+  const pro = eng.proPlayer;
+  const carrier = eng.teams[1].outfield.find((q) => q.role === 'MID');
+  eng.giveBall(carrier, 'test');
+  carrier.x = 0; carrier.z = 10;
+  for (const q of eng.players) if (q !== pro && q !== carrier) { q.x = q.teamIndex === 0 ? 9 : -9; q.z = q.teamIndex === 0 ? -6 : 12; }
+  pro.x = 18; pro.z = 24; pro.vx = 0; pro.vz = 0;
+  const before = pro.rating;
+  for (let i = 0; i < 200; i++) eng.updateDefenderPosition(1 / 60);
+  check('a defender out of position loses rating',
+    pro?.role === 'DEF' && eng.activePlayer() === pro && pro.outOfPosition === true && pro.rating < before && pro.stats.misposition > 0,
+    `rating ${before} -> ${pro.rating}, out=${pro.outOfPosition}, misposition=${pro.stats.misposition.toFixed(1)}s`);
+}
+
+// Corners: the user's corner is a cross into the box aimed at an attacker.
+{
+  const eng = makeEngine();
+  eng.phase = 'play';
+  eng.restartCorner(0, 1);
+  eng.updateActiveSelection(true);
+  const taker = eng.ball.owner;
+  const box = eng.pickCornerTarget(taker);
+  eng.drainEvents();
+  eng.handleUserActions({ mx: 0, mz: 1, sprint: false, pass: true, through: false, shootHeld: false, shootUp: false, shootDown: false, switchPlayer: false }, 1 / 60);
+  const b = eng.ball;
+  check('a user corner is crossed into the box',
+    !!taker && b.inPass && b.passKind === 'cross' && b.isCornerCross === true && b.passTargetId === box?.id && b.passTargetZ > 22,
+    `taker=${taker?.name} target=${box?.name} kind=${b.passKind} targetZ=${b.passTargetZ?.toFixed(1)}`);
+
+  // The cross comes in high, the user's receiver stays in the air, and a SHOOT
+  // press turns it into a header or a volley.
+  const boxTarget = eng.playersById[b.passTargetId];
+  const idle = { mx: 0, mz: 0, sprint: false, pass: false, through: false, shootHeld: false, shootUp: false, shootDown: false, switchPlayer: false };
+  let userAerial = null;
+  let crossedInAir = false;
+  let minCrossY = 99;
+  for (let i = 0; i < 150 && !userAerial; i++) {
+    const active = eng.activePlayer();
+    if (eng.ball.inPass && eng.ball.passKind === 'cross' && eng.ball.y > 1.0) {
+      crossedInAir = true;
+      minCrossY = Math.min(minCrossY, eng.ball.y);
+    }
+    const press = active === boxTarget && eng.canAerialShoot(active);
+    eng.step(1 / 60, { ...idle, ...(press ? { shootDown: true, mx: 0.3 } : {}) });
+    userAerial = eng.drainEvents().find((e) => e.type === 'shot' && e.aerial) ?? null;
+    if (eng.ball.owner) break;
+  }
+  check('a corner cross stays in the air and SHOOT heads or volleys it',
+    crossedInAir && !!userAerial && eng.activePlayer() === boxTarget && (userAerial.shotType === 'header' || userAerial.shotType === 'volley') && userAerial.user === true,
+    `aerial=${userAerial?.shotType} y=${minCrossY.toFixed(1)} active=${eng.activePlayer()?.name}`);
+
+  // AI attackers also attack a corner cross with a header or a volley.
+  const aiEng = new MatchEngine({
+    userTeam: team('bayern'), oppTeam: team('man-utd'), minutes: 4, difficultyId: 'pro', difficulty: DIFFICULTIES.pro,
+    preset: 'authentic', userControl: 'ai', userIsHome: true, seed: 12,
+  });
+  aiEng.phase = 'play';
+  aiEng.restartCorner(0, 1);
+  const aiTaker = aiEng.ball.owner;
+  const aiTarget = aiEng.pickCornerTarget(aiTaker);
+  aiEng.passTo(aiTaker, aiTarget, { lofted: true, cross: true, corner: true });
+  aiEng.rng = () => 0.01;
+  aiEng.drainEvents();
+  let aiAerial = null;
+  for (let i = 0; i < 150 && !aiAerial; i++) {
+    aiEng.step(1 / 60, {});
+    aiAerial = aiEng.drainEvents().find((e) => e.type === 'shot' && e.aerial) ?? null;
+  }
+  check('AI attackers head or volley a corner cross',
+    !!aiAerial && aiAerial.user === false && (aiAerial.shotType === 'header' || aiAerial.shotType === 'volley') && aiAerial.team === 0,
+    `aerial=${aiAerial?.shotType} by=${aiAerial ? aiEng.playersById[aiAerial.playerId]?.name : 'none'}`);
+}
+
+// A save starts the dive and the catch/parry pose.
+{
+  const eng = makeEngine();
+  eng.phase = 'play';
+  eng.setPiece = null;
+  eng.rng = () => 0.01;
+  const gk = eng.teams[1].gk;
+  gk.x = 0; gk.z = 31.2; gk.diveTimer = 0; gk.saveTimer = 0;
+  const b = eng.ball;
+  b.owner = null; b.inPass = false; b.isShot = true; b.shotSeq = 501; b.lastSavedSeq = null;
+  b.shotTeam = 0; b.shotBy = eng.teams[0].outfield[0].id;
+  b.x = 0.4; b.y = 0.6; b.z = 30.4; b.vx = 0; b.vz = 10; b.vy = 0.5; b.curve = 0; b.shotRange = 10;
+  eng.checkGoalkeeperSaves();
+  check('a save starts the diving and save poses',
+    gk.stats.saves === 1 && gk.diveTimer > 0 && gk.saveTimer > 0 && gk.divePower > 0
+    && (gk.saveKind === 'catch' || gk.saveKind === 'parry'),
+    `dive=${gk.diveTimer.toFixed(2)} save=${gk.saveTimer.toFixed(2)} kind=${gk.saveKind} power=${gk.divePower.toFixed(2)}`);
+}
+
+// Goalkeeper attributes change what the keeper can reach: the same corner shot
+// beats a low-diving keeper and is saved by a high-diving keeper.
+{
+  const run = (diving) => {
+    const eng = new MatchEngine({
+      userTeam: team('liverpool'), oppTeam: team('man-utd'), minutes: 4, difficultyId: 'pro', difficulty: DIFFICULTIES.pro,
+      preset: 'competitive', userControl: 'gk', userIsHome: true, seed: 21,
+    });
+    eng.phase = 'play';
+    eng.setPiece = null;
+    eng.rng = () => 0.01;
+    const gk = eng.teams[0].gk;
+    gk.x = 0; gk.z = -31.4; gk.diveTimer = 0; gk.stunTimer = 0; gk.kickTimer = 0;
+    gk.attrs.gkDiving = diving; gk.attrs.gkPositioning = 82; gk.attrs.gkHandling = 86; gk.attrs.gkReflexes = 82;
+    const b = eng.ball;
+    b.owner = null; b.inPass = false; b.isShot = true; b.shotSeq = 602; b.lastSavedSeq = null; b.shotTeam = 1; b.shotBy = eng.teams[1].outfield[0].id;
+    b.x = -1.5; b.y = 0.5; b.z = -31.0; b.vx = 0; b.vz = -10; b.vy = 0.4; b.curve = 0; b.shotRange = 9;
+    eng.checkGoalkeeperSaves();
+    return gk.stats.saves;
+  };
+  const low = run(40);
+  const high = run(95);
+  check('goalkeeper attributes change save reach', low === 0 && high === 1, `low diving saves=${low}, high diving saves=${high}`);
+}
+
 console.log(failed ? `FAILED ${failed}` : 'ALL FEATURE CHECKS PASSED');
 process.exit(failed ? 1 : 0);

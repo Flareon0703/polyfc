@@ -656,6 +656,14 @@ export class MatchView {
         slideTimer: pa.slideTimer || 0,
         diveTimer: pa.diveTimer || 0,
         diveDirX: pa.diveDirX || 1,
+        divePower: pa.divePower ?? 0,
+        diveUp: pa.diveUp ?? 0,
+        diveDirZ: pa.diveDirZ || 0,
+        saveTimer: pa.saveTimer || 0,
+        saveKind: pa.saveKind || null,
+        saveDirX: pa.saveDirX || 0,
+        saveHigh: !!pa.saveHigh,
+        headerTimer: pa.headerTimer || 0,
       });
     }
     const ball = {
@@ -749,7 +757,7 @@ export class MatchView {
         if (sp) {
           model.update({
             ...sp, x: sp.x, z: sp.z,
-            isGK: p.isGK, stunTimer: 0, celebrate: false, celebrateMode: null, dejected: false,
+            isGK: p.isGK, stunTimer: 0, celebrate: false, celebrateMode: null, dejected: false, _hasBall: false,
           }, dt);
         } else {
           model.update({ ...p, vx: 0, vz: 0 }, dt);
@@ -762,6 +770,7 @@ export class MatchView {
         const model = this.models.get(p.id);
         if (!model) continue;
         model.group.visible = !p.sentOff;
+        p._hasBall = engine.ball.owner === p;
         if (!p.sentOff) model.update(p, dt);
       }
       this.placeBallVisual(b.x, b.y, b.z, b.vx, b.vz, dt);

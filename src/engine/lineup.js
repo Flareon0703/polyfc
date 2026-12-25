@@ -1,6 +1,6 @@
 // Squad selection, custom career pro creation and matchday lineups.
 
-import { getSquad, getPlayerById, computeOvr, clamp } from '../data/players.js';
+import { getSquad, getPlayerById, computeOvr, clamp, ALL_ATTRIBUTE_KEYS, GK_ATTRIBUTE_KEYS, deriveGkAttrs } from '../data/players.js';
 import { CLUBS } from '../data/clubs.js';
 import { PLAYSTYLES, PLAYSTYLE_LIST } from '../data/playstyles.js';
 import { POSITIONS, ORIGINS } from '../data/origins.js';
@@ -34,14 +34,23 @@ const PRO_NUMBER_POOL = {
   GK: [1, 13, 22, 31, 40],
 };
 
+/** Build a full attribute set. Missing goalkeeper attributes are derived from the base six. */
+function fillAttrs(src = {}, boosts = {}) {
+  const derived = deriveGkAttrs(src);
+  const out = {};
+  for (const key of ALL_ATTRIBUTE_KEYS) {
+    const raw = Number.isFinite(src[key]) ? src[key] : (GK_ATTRIBUTE_KEYS.includes(key) ? derived[key] : 50);
+    out[key] = Math.round(clamp(raw + (boosts[key] ?? 0), 25, 99));
+  }
+  return out;
+}
+
 /** Raise every player in a lineup by `delta` attribute points (live Goalkeeper career only). */
 export function boostLineup(players, delta = 0) {
   if (!delta || !Array.isArray(players)) return players;
+  const add = Object.fromEntries(ALL_ATTRIBUTE_KEYS.map((key) => [key, delta]));
   return players.map((p) => {
-    const attrs = {};
-    for (const key of ['pace', 'shooting', 'passing', 'dribbling', 'defending', 'physical']) {
-      attrs[key] = Math.round(clamp((p.attrs?.[key] ?? 50) + delta, 25, 99));
-    }
+    const attrs = fillAttrs(p.attrs, add);
     return { ...p, attrs, ovr: computeOvr(attrs, p.role) };
   });
 }
@@ -66,6 +75,13 @@ export function buildProPlayer({ name, position, originId, styleId, seedText = '
   boosts.forEach((key, i) => {
     attrs[key] = Math.round(clamp(attrs[key] + (i === 0 ? 2 : 1), 25, 92));
   });
+  // Goalkeeper attribute category. A keeper blends the position's keeper base
+  // with the derived values; outfield pros get the derived values.
+  const derived = deriveGkAttrs(attrs);
+  for (const key of GK_ATTRIBUTE_KEYS) {
+    const raw = pos.role === 'GK' && Number.isFinite(pos.gkBase?.[key]) ? (pos.gkBase[key] + derived[key]) / 2 : derived[key];
+    attrs[key] = Math.round(clamp(raw, 25, 92));
+  }
   const ovr = computeOvr(attrs, pos.role);
   const h = hashSeed(`${name}-${position}-${originId}`);
   const potential = clamp(84 + (h % 5) + (originId === 'academy' ? 2 : 0) + (position === 'ST' || position === 'W' ? 1 : 0), 84, 94);
@@ -91,7 +107,7 @@ export function buildProPlayer({ name, position, originId, styleId, seedText = '
 
 /** Apply temporary style-mastery bonuses to the pro's attributes for a match. */
 export function getProEffectiveAttrs(pro, styleLevelBonus = 0) {
-  const out = { ...pro.attrs };
+  const out = { ...deriveGkAttrs(pro.attrs), ...pro.attrs };
   if (styleLevelBonus > 0) {
     const style = PLAYSTYLES[pro.styleId] ?? PLAYSTYLES.total;
     for (const key of style.boosts ?? []) out[key] = clamp((out[key] ?? 50) + styleLevelBonus, 30, 99);
@@ -100,10 +116,7 @@ export function getProEffectiveAttrs(pro, styleLevelBonus = 0) {
 }
 
 function cloneForMatch(p, boosts = {}) {
-  const attrs = {};
-  for (const key of ['pace', 'shooting', 'passing', 'dribbling', 'defending', 'physical']) {
-    attrs[key] = Math.round(clamp((p.attrs[key] ?? 50) + (boosts[key] ?? 0), 25, 99));
-  }
+  const attrs = fillAttrs(p.attrs, boosts);
   const staminaBonus = Math.round(boosts.stamina ?? 0);
   return {
     id: p.id,
@@ -165,13 +178,12 @@ export function buildLineup(squad, { pro = null, boosts = {}, proAttrs = null, p
       const cloned = cloneForMatch(p, boosts);
       if (p.isPro) {
         cloned.isPro = true;
-        cloned.attrs = { ...p.attrs };
-        for (const key of ['pace', 'shooting', 'passing', 'dribbling', 'defending', 'physical']) {
-          cloned.attrs[key] = Math.round(clamp((cloned.attrs[key] ?? 50) + (boosts[key] ?? 0), 25, 99));
-        }
+        cloned.attrs = fillAttrs(p.attrs, boosts);
         if (proStyleBonus > 0) {
           const style = PLAYSTYLES[p.source?.styleId] ?? PLAYSTYLES.total;
-          for (const key of style.boosts ?? []) cloned.attrs[key] = clamp((cloned.attrs[key] ?? 50) + proStyleBonus, 30, 99);
+          for (const key of style.boosts ?? []) {
+            cloned.attrs[key] = Math.round(clamp((cloned.attrs[key] ?? 50) + proStyleBonus, 30, 99));
+          }
         }
         cloned.ovr = computeOvr(cloned.attrs, role);
         cloned.staminaBonus = Math.round(boosts.stamina ?? 0) + proStyleBonus;
@@ -197,7 +209,7 @@ export function buildClubLineup(clubId, { styleId = null, boosts = {}, formBoost
   const style = PLAYSTYLES[styleId ?? club.playstyle];
   const mergedBoosts = { ...boosts };
   if (formBoost) {
-    for (const key of ['pace', 'shooting', 'passing', 'dribbling', 'defending', 'physical']) {
+    for (const key of ALL_ATTRIBUTE_KEYS) {
       mergedBoosts[key] = (mergedBoosts[key] ?? 0) + formBoost;
     }
   }

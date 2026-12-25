@@ -9,7 +9,7 @@ import {
   POSITIONS, ORIGINS, CAREER_DECISIONS,
 } from '../data/origins.js';
 import {
-  getPlayerById, getSquad, computeOvr, clamp as clampAttr,
+  ATTRIBUTE_LABELS, getPlayerById, getSquad, computeOvr, clamp as clampAttr,
 } from '../data/players.js';
 import {
   generateFixtures, getClubFixture, getOpponent, recordFixtureResult, computeTable,
@@ -398,7 +398,7 @@ const KEY_ATTRS = {
   W: ['dribbling', 'pace'],
   CM: ['passing', 'dribbling'],
   DF: ['defending', 'physical'],
-  GK: ['defending', 'physical'],
+  GK: ['gkReflexes', 'gkPositioning'],
 };
 
 export function finalizeCareerRound(state, result) {
@@ -680,7 +680,7 @@ export function upgradeProAttribute(state, key) {
   state.pro.attrs = candidate;
   state.pro.ovr = newOvr;
   state.development.skillPoints--;
-  return { ok: true, msg: `${key[0].toUpperCase() + key.slice(1)} upgraded. Overall ${state.pro.ovr}.` };
+  return { ok: true, msg: `${ATTRIBUTE_LABELS[key] ?? key} upgraded. Overall ${state.pro.ovr}.` };
 }
 
 // ---------------------------------------------------------------------------

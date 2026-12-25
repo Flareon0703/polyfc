@@ -2,7 +2,7 @@
 // Methods are mixed into MatchEngine.prototype by match.js.
 
 import {
-  FIELD, clamp, dist2, baseSpeed, staminaFactor, laneStats, norm2, isUserChar,
+  FIELD, clamp, dist2, baseSpeed, staminaFactor, laneStats, norm2, isUserChar, gkAttr,
 } from './match-helpers.js';
 import { TIMED_ZONE, SHOT_TYPES } from '../data/gameplay.js';
 import {
@@ -11,6 +11,8 @@ import {
   moveSpeedMul, controlHoldBonus, wantsThrowIn,
   gkDiveSpeedMul, gkMoveMul, gkHoldTimeMul,
 } from './trait-effects.js';
+
+const GRAVITY = 20;
 
 export default {
   // -----------------------------------------------------------------------
@@ -62,6 +64,8 @@ export default {
     this.userCharge = 0;
     this.userShootArmed = false;
     if (penaltyLock) return;
+    // A loose ball in the air: SHOOT turns it into a header or a volley.
+    if (input.shootDown && this.tryAerialShot(p, input.mx ?? 0, false, { user: true })) return;
     const defending = possTeam !== 0;
 
     if (input.shootDown && defending) {
@@ -177,7 +181,8 @@ export default {
     const hasBall = this.ball.owner === gk;
     if (gk.stunTimer > 0) { gk.vx = 0; gk.vz = 0; gk.sprinting = false; return; }
     if (gk.diveTimer > 0) {
-      const sp = (5.5 + (gk.divePower ?? 0) * 6.5) * gkDiveSpeedMul(gk);
+      const diveAttr = clamp(0.9 + (gkAttr(gk, 'gkDiving') - 60) * 0.004, 0.85, 1.25);
+      const sp = (5.5 + (gk.divePower ?? 0) * 6.5) * gkDiveSpeedMul(gk) * diveAttr;
       gk.vx = gk.diveDirX * sp;
       gk.vz = gk.diveDirZ * sp * 0.45;
       gk.sprinting = false;
@@ -241,11 +246,32 @@ export default {
   // -----------------------------------------------------------------------
 
   userPass(p, input) {
+    // A corner is a cross into the box: pick the best attacker in there.
+    if (this.setPiece?.type === 'corner' && this.setPiece.team === p.teamIndex) {
+      const target = this.pickCornerTarget(p);
+      if (target) {
+        this.passTo(p, target, { lofted: true, cross: true, corner: true, user: true });
+        return;
+      }
+    }
     const target = this.pickUserPassTarget(p, input);
     if (!target) return;
     const d = dist2(p.x, p.z, target.x, target.z);
     const lofted = d > 23 || (target.role === 'FWD' && d > 16 && Math.abs(target.z - p.z) > 9);
     this.passTo(p, target, { lofted, user: true });
+  },
+
+  /** Best team-mate to aim a corner at: closest to goal, central, forwards first. */
+  pickCornerTarget(p) {
+    const dir = p.team.attackDir;
+    let best = null;
+    let bestScore = -Infinity;
+    for (const tm of p.team.outfield) {
+      if (tm === p || tm.sentOff || tm.id === this.setPiece?.takerId) continue;
+      const score = tm.z * dir + (tm.role === 'FWD' ? 6 : tm.role === 'MID' ? 2 : 0) - Math.abs(tm.x) * 0.3;
+      if (score > bestScore) { bestScore = score; best = tm; }
+    }
+    return best;
   },
 
   userThroughPass(p, input) {
@@ -328,6 +354,7 @@ export default {
     const b = this.ball;
     const lofted = !!opts.lofted;
     const cross = !!opts.cross;
+    const corner = !!opts.corner;
     const through = !!opts.through;
     const user = !!opts.user;
 
@@ -337,7 +364,13 @@ export default {
     const lead = clamp(dist / 22, 0.12, 0.78);
     let tx = to.x + to.vx * lead;
     let tz = to.z + to.vz * lead;
-    if (cross) tz += from.attackDir * 0.8;
+    if (cross && !corner) tz += from.attackDir * 0.8;
+    // Corner crosses are aimed into the box, slightly in front of the target
+    // so the attacker can run onto it and head or volley it.
+    if (corner) {
+      tx = tx * 0.85 + (this.rng() - 0.5) * 0.8;
+      tz += from.attackDir * 0.3;
+    }
     // Through balls are played into the space ahead of the runner, never at their feet.
     if (through) {
       const run = clamp(5.8 + dist * 0.14, 6.2, 10.5);
@@ -354,7 +387,9 @@ export default {
     let uz = dz / dist;
 
     const pressure = this.pressureCount(from.teamIndex, from.x, from.z, 2.6);
-    const tidy = clamp((from.attrs.passing / 100) * (0.8 + 0.2 * staminaFactor(from)), 0.25, 1);
+    const tidyBase = clamp((from.attrs.passing / 100) * (0.8 + 0.2 * staminaFactor(from)), 0.25, 1);
+    // A keeper's kicking attribute sharpens his distribution.
+    const tidy = from.isGK ? clamp(tidyBase * (0.9 + gkAttr(from, 'gkKicking') * 0.0015), 0.25, 1) : tidyBase;
     const traited = isUserChar(from);
     const passCtx = { through, lofted, cross, dist, pressure, ground: !lofted && !cross && !through };
     let errMag;
@@ -376,7 +411,16 @@ export default {
     let vy;
     const aiSpeedMod = from.teamIndex === 1 ? Math.sqrt(this.diff.aiAccuracy) : 1;
     const presetPass = this.preset?.passSpeed ?? 1;
-    if (cross) {
+    if (corner) {
+      // A floated cross worked out from the distance: it hangs in the air and
+      // drops around head height at the target, even for a long diagonal ball.
+      const y0 = Math.max(b.y ?? FIELD.ballR, FIELD.ballR);
+      const v0 = clamp(11 + dist * 0.6, 16, 25) * aiSpeedMod * presetPass;
+      const kd = Math.min(0.92, 0.16 * dist / Math.max(v0, 1));
+      const tf = -Math.log(1 - kd) / 0.16;
+      speed = v0;
+      vy = clamp((1.8 - y0 + 0.5 * GRAVITY * tf * tf) / Math.max(tf, 0.15), 4, 16);
+    } else if (cross) {
       speed = clamp(13 + dist * 0.55, 14.5, 22) * aiSpeedMod * presetPass;
       vy = clamp(4.2 + dist * 0.075, 4.6, 6.6);
     } else if (through) {
@@ -392,6 +436,7 @@ export default {
     if (traited) {
       speed *= passSpeedMul(from, { ...passCtx, throwin: this.setPiece?.type === 'throwin' && this.setPiece.takerId === from.id });
     }
+    if (from.isGK) speed *= 0.92 + gkAttr(from, 'gkKicking') * 0.0012;
 
     from.stats.passes++;
     from.team.stats.passes++;
@@ -407,6 +452,8 @@ export default {
     b.passTargetId = to.id;
     b.passFromId = from.id;
     b.passKind = cross ? 'cross' : through ? 'through' : lofted ? 'loft' : 'ground';
+    b.isCornerCross = corner;
+    b.aerialRolls = null;
     b.passTargetX = tx;
     b.passTargetZ = tz;
     b.isShot = false;
@@ -426,7 +473,8 @@ export default {
     this.teamInPossession = from.teamIndex;
     this.forcePass = null;
     this.userCharge = 0;
-    this.emit({ type: 'pass', playerId: from.id, team: from.teamIndex, user, cross, lofted, through });
+    if (corner) this.setPiece = null;
+    this.emit({ type: 'pass', playerId: from.id, team: from.teamIndex, user, cross, lofted, through, corner });
   },
 
   pressureCount(teamIndex, x, z, radius) {
@@ -493,13 +541,13 @@ export default {
     let aimTargetX = targetX;
     if (isAI) {
       if (shotType === 'chip') {
-        vy = clamp(8.4 + dGoal * 0.06 + this.rng() * 1.0, 8.6, 11);
-        const tof = (2 * vy) / 20;
-        speed = clamp((dGoal / Math.max(0.35, tof)) * 1.06, 10, 23);
+        vy = clamp(7.8 + dGoal * 0.05 + this.rng() * 0.9, 8.0, 10.2);
+        const tof = (2 * vy) / GRAVITY;
+        speed = clamp((dGoal / Math.max(0.35, tof)) * 1.03, 9, 19.5);
       } else {
-        speed = 23 + p.attrs.shooting * 0.07 + this.rng() * 2.5;
-        if (shotType === 'power') speed *= 1.16;
-        if (shotType === 'curve') speed *= 0.97;
+        speed = 18.5 + p.attrs.shooting * 0.055 + this.rng() * 2.0;
+        if (shotType === 'power') speed *= 1.14;
+        if (shotType === 'curve') speed *= 0.96;
         if (dGoal > 17) vy = this.rng() < 0.4 ? 2.8 + this.rng() * 1.5 : 0.7 + this.rng() * 1.3;
         else vy = 0.5 + this.rng() * 1.3;
         if (shotType === 'power') vy *= 0.72;
@@ -508,16 +556,16 @@ export default {
     } else if (shotType === 'chip') {
       // Slow lofted shot that drops under the bar. It sails over a keeper who
       // has rushed off his line but is an easy catch if he stays home.
-      vy = clamp(8.2 + charge * 1.8 + dGoal * 0.05, 8.4, 11.5);
-      const tof = (2 * vy) / 20;
-      speed = clamp((dGoal / Math.max(0.35, tof)) * 1.07, 10, 26);
+      vy = clamp(7.8 + charge * 1.6 + dGoal * 0.045, 8.0, 10.8);
+      const tof = (2 * vy) / GRAVITY;
+      speed = clamp((dGoal / Math.max(0.35, tof)) * 1.04, 9, 21.5);
     } else {
-      speed = 20.5 + p.attrs.shooting * 0.06 + 8.5 * charge;
+      speed = 17.0 + p.attrs.shooting * 0.05 + 6.8 * charge;
       if (shotType === 'power') {
-        speed += 5.5 + charge * 2.0;
+        speed += 4.2 + charge * 1.5;
         vy = 0.5 + charge * 1.05;
       } else if (shotType === 'curve') {
-        speed *= 0.96;
+        speed *= 0.95;
         vy = dGoal > 19 ? 1.5 + charge * 1.6 : 0.65 + charge * 1.35;
       } else {
         vy = dGoal > 19 ? 1.6 + charge * 1.8 : 0.7 + charge * 1.5;
@@ -603,6 +651,122 @@ export default {
     this.emit({ type: 'shot', playerId: p.id, team: p.teamIndex, user: !isAI, timed, shotType });
   },
 
+  // -----------------------------------------------------------------------
+  // Headers and volleys
+  // -----------------------------------------------------------------------
+
+  /** True when a loose ball in the air is close enough to strike first time. */
+  canAerialShoot(p) {
+    const b = this.ball;
+    if (!p || !b || p.isGK || p.sentOff || p.stunTimer > 0) return false;
+    if ((p.aerialCooldown ?? 0) > 0) return false;
+    if (this.phase !== 'play' || b.owner || b.isShot) return false;
+    if (this.setPiece?.type === 'penalty') return false;
+    if (b.y < 0.55 || b.y > 2.95) return false;
+    return Math.hypot(b.x - p.x, b.z - p.z) <= 2.9;
+  },
+
+  /**
+   * First-time strike on an airborne ball: a header when the ball is high, a
+   * volley when it is around waist height. Used by the user's SHOOT button and
+   * by AI attackers on crosses and lofted passes.
+   */
+  tryAerialShot(p, aimX = 0, isAI = false, opts = {}) {
+    if (!this.canAerialShoot(p)) return false;
+    const b = this.ball;
+    const type = opts.type || (b.y >= 1.45 ? 'header' : 'volley');
+    if (type !== 'header' && type !== 'volley') return false;
+    const dir = p.attackDir;
+    const goalZ = dir * FIELD.halfL;
+    const oppGk = this.teams[1 - p.teamIndex].gk;
+
+    let targetX;
+    if (Math.abs(aimX) > 0.15) {
+      targetX = Math.sign(aimX) * (1.2 + Math.abs(aimX) * 1.7);
+    } else if (oppGk && Math.abs(oppGk.x) > 0.35) {
+      targetX = -Math.sign(oppGk.x) * 2.35;
+    } else {
+      targetX = (this.rng() < 0.5 ? -1 : 1) * 2.2;
+    }
+    const skill = type === 'header'
+      ? (p.attrs.physical ?? 65) * 0.45 + (p.attrs.shooting ?? 65) * 0.4
+      : (p.attrs.shooting ?? 65);
+    const errSpan = (isAI ? 0.30 : 0.18) * (1.2 - clamp(skill / 100, 0, 1)) * (this.preset?.shotError ?? 1) * 3.5;
+    targetX += (this.rng() * 2 - 1) * errSpan;
+    targetX = clamp(targetX, -(FIELD.goalHalfW - 0.5), FIELD.goalHalfW - 0.5);
+
+    const gx = targetX - b.x;
+    const gz = goalZ - b.z;
+    const dGoal = Math.hypot(gx, gz) || 1;
+    let speed;
+    if (type === 'header') {
+      speed = 10.5 + (p.attrs.physical ?? 65) * 0.04 + (p.attrs.shooting ?? 65) * 0.03 + this.rng() * 1.5;
+    } else {
+      speed = 13.0 + (p.attrs.shooting ?? 65) * 0.05 + this.rng() * 2.0;
+    }
+    if (p.teamIndex === 1) speed *= Math.sqrt(this.diff.aiAccuracy);
+    if (isUserChar(p)) {
+      speed *= shotSpeedMul(p, {
+        shotType: type, dGoal, charge: 0.5, pressure: 0,
+        sinceReceive: this.time - (p.receivedAt ?? -10), setPiece: false,
+      });
+    }
+    // Compute the vertical kick needed to arrive at a good height at the goal.
+    const t = Math.max(0.12, dGoal / speed);
+    const aimY = type === 'header' ? 0.35 + this.rng() * 1.1 : 0.5 + this.rng() * 1.2;
+    const vy = clamp((aimY - b.y + 0.5 * GRAVITY * t * t) / t, -1.5, 8.5);
+
+    // Pull the striker to the ball so the header or volley looks connected.
+    const distP = Math.hypot(b.x - p.x, b.z - p.z);
+    if (distP > 1.15) {
+      const k = (distP - 1.15) / distP;
+      p.x += (b.x - p.x) * k;
+      p.z += (b.z - p.z) * k;
+    }
+    const ux = gx / dGoal;
+    const uz = gz / dGoal;
+    p.vx = 0; p.vz = 0; p.sprinting = false;
+    p.dirX = ux; p.dirZ = uz;
+    p.kickTimer = type === 'volley' ? 0.28 : 0.1;
+    p.headerTimer = type === 'header' ? 0.4 : 0;
+    p.aerialCooldown = 0.8;
+    p.controlUntil = 0;
+    p.decisionTimer = Math.max(p.decisionTimer ?? 0, 0.3);
+
+    p.stats.shots++;
+    p.team.stats.shots++;
+
+    b.owner = null;
+    b.inPass = false;
+    b.passTeam = null;
+    b.passTargetId = null;
+    b.passFromId = null;
+    b.passKind = null;
+    b.isShot = true;
+    b.shotBy = p.id;
+    b.shotTeam = p.teamIndex;
+    b.shotSeq = (b.shotSeq ?? 0) + 1;
+    b.shotRange = dGoal;
+    b.shotType = type;
+    b.lastSavedSeq = null;
+    b.curve = 0;
+    b.vx = ux * speed;
+    b.vz = uz * speed;
+    b.vy = vy;
+    b.y = Math.max(b.y, 0.66);
+    b.pickupLockId = p.id;
+    b.pickupLockUntil = this.time + 0.5;
+    b.lastTouchTeam = p.teamIndex;
+    b.lastTouchId = p.id;
+
+    this.teamInPossession = p.teamIndex;
+    this.forcePass = null;
+    this.userCharge = 0;
+    this.userShootArmed = false;
+    this.emit({ type: 'shot', playerId: p.id, team: p.teamIndex, user: !isAI, shotType: type, aerial: type, timed: false });
+    return true;
+  },
+
   markShotOnTarget(shooter) {
     if (!shooter) return;
     const seq = this.ball.shotSeq;
@@ -616,18 +780,20 @@ export default {
   clearBall(p) {
     const b = this.ball;
     const dir = p.attackDir;
+    const kick = p.isGK ? gkAttr(p, 'gkKicking') : 70;
     b.owner = null;
     b.inPass = false;
     b.passTeam = null;
     b.passTargetId = null;
     b.passFromId = null;
+    b.passKind = null;
     b.isShot = false;
     b.shotBy = null;
     b.shotTeam = null;
     b.assistCandidate = null;
-    b.vx = (this.rng() - 0.5) * 10;
-    b.vz = dir * (17 + this.rng() * 4);
-    b.vy = 5.2 + this.rng() * 1.2;
+    b.vx = (this.rng() - 0.5) * (p.isGK ? 9 : 10);
+    b.vz = dir * (17 + this.rng() * 4 + (kick - 70) * 0.05);
+    b.vy = 5.2 + this.rng() * 1.2 + (kick - 70) * 0.008;
     b.curve = 0;
     b.y = Math.max(b.y, FIELD.ballR + 0.05);
     b.pickupLockId = p.id;
@@ -973,6 +1139,7 @@ export default {
     b.passTargetId = null;
     b.passFromId = null;
     b.passTeam = null;
+    b.passKind = null;
     b.shotBy = null;
     b.shotTeam = null;
     b.assistCandidate = null;

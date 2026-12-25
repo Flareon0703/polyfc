@@ -6,7 +6,11 @@
 import { CLUBS, CLUB_IDS, CLUB_LIST } from './clubs.js';
 
 const ROLE_WEIGHTS = {
-  GK: { defending: 0.5, physical: 0.15, passing: 0.15, pace: 0.1, dribbling: 0.05, shooting: 0.05 },
+  // Goalkeeper overall is driven mostly by the five goalkeeper attributes.
+  GK: {
+    gkDiving: 0.14, gkHandling: 0.10, gkReflexes: 0.13, gkPositioning: 0.08, gkKicking: 0.04,
+    defending: 0.17, passing: 0.11, physical: 0.08, pace: 0.06, shooting: 0.04, dribbling: 0.05,
+  },
   DEF: { defending: 0.4, physical: 0.2, pace: 0.15, passing: 0.1, dribbling: 0.08, shooting: 0.07 },
   MID: { passing: 0.3, dribbling: 0.2, defending: 0.15, shooting: 0.15, physical: 0.1, pace: 0.1 },
   FWD: { shooting: 0.35, pace: 0.2, dribbling: 0.2, physical: 0.12, passing: 0.08, defending: 0.05 },
@@ -14,8 +18,13 @@ const ROLE_WEIGHTS = {
 
 export function computeOvr(attrs, role) {
   const weights = ROLE_WEIGHTS[role] ?? ROLE_WEIGHTS.MID;
+  const src = attrs ?? {};
+  // National and World Cup squads store only the six base attributes.
+  const a = role === 'GK' && ['gkDiving', 'gkHandling', 'gkReflexes', 'gkKicking', 'gkPositioning'].some((k) => typeof src[k] !== 'number')
+    ? { ...src, ...deriveGkAttrs(src) }
+    : src;
   let total = 0;
-  for (const key of Object.keys(weights)) total += (attrs[key] ?? 50) * weights[key];
+  for (const key of Object.keys(weights)) total += (a[key] ?? 50) * weights[key];
   return Math.round(total);
 }
 
@@ -23,12 +32,31 @@ export function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
 
+/** Derive the five goalkeeper attributes from the six base attributes. */
+export function deriveGkAttrs(attrs = {}) {
+  const def = attrs.defending ?? 50;
+  const phys = attrs.physical ?? 50;
+  const pass = attrs.passing ?? 50;
+  const pace = attrs.pace ?? 50;
+  return {
+    gkDiving: Math.round(clamp(def * 0.55 + phys * 0.25 + 18, 25, 99)),
+    gkHandling: Math.round(clamp(def * 0.60 + phys * 0.15 + 20, 25, 99)),
+    gkReflexes: Math.round(clamp(def * 0.55 + pace * 0.20 + 20, 25, 99)),
+    gkKicking: Math.round(clamp(pass * 0.75 + phys * 0.20 + 5, 25, 99)),
+    gkPositioning: Math.round(clamp(def * 0.50 + pass * 0.20 + phys * 0.10 + 12, 25, 99)),
+  };
+}
+
 // p(clubId, slug, name, number, role, pos, age, nation, height, foot, trait,
 //   [pace, shooting, passing, dribbling, defending, physical], backstory)
 function p(clubId, slug, name, number, role, pos, age, nation, height, foot, trait, attrs, backstory) {
+  const base = {
+    pace: attrs[0], shooting: attrs[1], passing: attrs[2],
+    dribbling: attrs[3], defending: attrs[4], physical: attrs[5],
+  };
   return {
     id: `${clubId}-${slug}`, clubId, name, number, role, pos, age, nation, height, foot, trait,
-    attrs: { pace: attrs[0], shooting: attrs[1], passing: attrs[2], dribbling: attrs[3], defending: attrs[4], physical: attrs[5] },
+    attrs: { ...base, ...deriveGkAttrs(base) },
     backstory,
   };
 }
@@ -383,6 +411,17 @@ export const ATTRIBUTE_LABELS = {
   dribbling: 'Dribbling',
   defending: 'Defending',
   physical: 'Physical',
+  gkDiving: 'Diving',
+  gkHandling: 'Handling',
+  gkReflexes: 'Reflexes',
+  gkKicking: 'Kicking',
+  gkPositioning: 'Positioning',
 };
 
 export const ATTRIBUTE_KEYS = ['pace', 'shooting', 'passing', 'dribbling', 'defending', 'physical'];
+
+// Goalkeeper attribute category (used by the Goalkeeper attribute points group
+// and by keeper play in Goalkeeper mode and Goalkeeper career).
+export const GK_ATTRIBUTE_KEYS = ['gkDiving', 'gkHandling', 'gkReflexes', 'gkKicking', 'gkPositioning'];
+
+export const ALL_ATTRIBUTE_KEYS = [...ATTRIBUTE_KEYS, ...GK_ATTRIBUTE_KEYS];

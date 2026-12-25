@@ -49,6 +49,8 @@ export const POSITIONS = {
     short: 'GK',
     blurb: 'Guard the goal. Command the box. Start the attack.',
     base: { pace: 58, shooting: 30, passing: 60, dribbling: 45, defending: 74, physical: 66 },
+    // Starting point for the Goalkeeper attribute category.
+    gkBase: { gkDiving: 78, gkHandling: 74, gkReflexes: 76, gkKicking: 68, gkPositioning: 72 },
     // For a goalkeeper the season target counts clean sheets.
     targetContributions: 4,
   },
