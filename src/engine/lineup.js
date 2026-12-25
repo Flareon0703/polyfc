@@ -1,6 +1,6 @@
 // Squad selection, custom career pro creation and matchday lineups.
 
-import { getSquad, getPlayerById, computeOvr, clamp, ALL_ATTRIBUTE_KEYS, GK_ATTRIBUTE_KEYS, deriveGkAttrs } from '../data/players.js';
+import { getSquad, getPlayerById, computeOvr, clamp, ALL_ATTRIBUTE_KEYS, GK_ATTRIBUTE_KEYS, FREEKICK_ATTRIBUTE_KEYS, deriveGkAttrs, deriveFreeKick } from '../data/players.js';
 import { CLUBS } from '../data/clubs.js';
 import { PLAYSTYLES, PLAYSTYLE_LIST } from '../data/playstyles.js';
 import { POSITIONS, ORIGINS } from '../data/origins.js';
@@ -34,12 +34,14 @@ const PRO_NUMBER_POOL = {
   GK: [1, 13, 22, 31, 40],
 };
 
-/** Build a full attribute set. Missing goalkeeper attributes are derived from the base six. */
+/** Build a full attribute set. Missing goalkeeper and free kick attributes are derived from the base six. */
 function fillAttrs(src = {}, boosts = {}) {
   const derived = deriveGkAttrs(src);
+  const derivedFreeKick = deriveFreeKick(src);
   const out = {};
   for (const key of ALL_ATTRIBUTE_KEYS) {
-    const raw = Number.isFinite(src[key]) ? src[key] : (GK_ATTRIBUTE_KEYS.includes(key) ? derived[key] : 50);
+    const fallback = GK_ATTRIBUTE_KEYS.includes(key) ? derived[key] : FREEKICK_ATTRIBUTE_KEYS.includes(key) ? derivedFreeKick : 50;
+    const raw = Number.isFinite(src[key]) ? src[key] : fallback;
     out[key] = Math.round(clamp(raw + (boosts[key] ?? 0), 25, 99));
   }
   return out;
@@ -82,6 +84,11 @@ export function buildProPlayer({ name, position, originId, styleId, seedText = '
     const raw = pos.role === 'GK' && Number.isFinite(pos.gkBase?.[key]) ? (pos.gkBase[key] + derived[key]) / 2 : derived[key];
     attrs[key] = Math.round(clamp(raw, 25, 92));
   }
+  // Free kick accuracy: midfielders blend the position's set-piece base with
+  // the derived value; other roles get the derived value.
+  const derivedFreeKick = deriveFreeKick(attrs);
+  const freeKickRaw = pos.role === 'MID' && Number.isFinite(pos.freeKickBase) ? (pos.freeKickBase + derivedFreeKick) / 2 : derivedFreeKick;
+  attrs.freeKick = Math.round(clamp(freeKickRaw, 25, 92));
   const ovr = computeOvr(attrs, pos.role);
   const h = hashSeed(`${name}-${position}-${originId}`);
   const potential = clamp(84 + (h % 5) + (originId === 'academy' ? 2 : 0) + (position === 'ST' || position === 'W' ? 1 : 0), 84, 94);
@@ -108,6 +115,7 @@ export function buildProPlayer({ name, position, originId, styleId, seedText = '
 /** Apply temporary style-mastery bonuses to the pro's attributes for a match. */
 export function getProEffectiveAttrs(pro, styleLevelBonus = 0) {
   const out = { ...deriveGkAttrs(pro.attrs), ...pro.attrs };
+  if (!Number.isFinite(out.freeKick)) out.freeKick = deriveFreeKick(pro.attrs);
   if (styleLevelBonus > 0) {
     const style = PLAYSTYLES[pro.styleId] ?? PLAYSTYLES.total;
     for (const key of style.boosts ?? []) out[key] = clamp((out[key] ?? 50) + styleLevelBonus, 30, 99);

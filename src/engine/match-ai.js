@@ -112,7 +112,31 @@ export default {
       p.dirX = dx / l; p.dirZ = dz / l;
       return;
     }
+    // Wall players stay planted for the first moment of a free kick shot.
+    if (b.isShot && b.setPieceType === 'freekick' && b.setPieceWall?.length) {
+      const w = b.setPieceWall.find((q) => q.id === p.id);
+      if (w) {
+        p.vx = 0; p.vz = 0; p.sprinting = false;
+        p.x += (w.x - p.x) * 0.35;
+        p.z += (w.z - p.z) * 0.35;
+        const dx = b.x - p.x; const dz = b.z - p.z; const l = Math.hypot(dx, dz) || 1;
+        p.dirX = dx / l; p.dirZ = dz / l;
+        return;
+      }
+    }
     if (b.owner === p) { this.ownerDribble(p, dt); return; }
+
+    // Free kick: wall players hold the wall, everyone else holds shape until the kick.
+    if (this.setPiece?.type === 'freekick') {
+      p.vx = 0; p.vz = 0; p.sprinting = false;
+      if (p.inWall) {
+        p.x += ((p.wallX ?? p.x) - p.x) * 0.35;
+        p.z += ((p.wallZ ?? p.z) - p.z) * 0.35;
+      }
+      const dx = b.x - p.x; const dz = b.z - p.z; const l = Math.hypot(dx, dz) || 1;
+      p.dirX = dx / l; p.dirZ = dz / l;
+      return;
+    }
 
     const possTeam = this.getPossTeam();
 
@@ -661,22 +685,36 @@ export default {
       const tof = (ownGoalZ - b.z) / b.vz;
       if (tof > 0 && tof < 1.4) {
         const t = Math.min(tof, 1.0);
-        targetX = clamp(b.x + b.vx * t + 0.5 * (b.curve ?? 0) * t * t, -(FIELD.goalHalfW + 1.0), FIELD.goalHalfW + 1.0);
+        const isFK = b.setPieceType === 'freekick';
+        // A free kick bends in the air and the keeper cannot read the curl:
+        // he guesses the straight line, so a curled shot around the wall beats him.
+        let predX = b.x + b.vx * t;
+        if (!isFK) predX += 0.5 * (b.curve ?? 0) * t * t;
+        targetX = clamp(predX, -(FIELD.goalHalfW + 1.0), FIELD.goalHalfW + 1.0);
         targetZ = ownGoalZ + dir * 1.15;
         const offLine = Math.abs(gk.z - ownGoalZ);
         if (gk.shotSeqSeen !== b.shotSeq) {
           gk.shotSeqSeen = b.shotSeq;
           // Reflexes decide how fast the keeper reacts to the shot.
           const readDelay = clamp(0.52 - (gkReflexes - 60) * 0.006, 0.2, 0.5);
-          gk.shotReadTimer = offLine > 2.2 ? Math.min(readDelay, tof * 0.55) : 0;
+          if (b.setPieceType === 'penalty') {
+            // From 12 yards the keeper cannot read the shot: he stands, then
+            // dives late. Aim at a corner to beat him; a central shot is saved.
+            gk.shotReadTimer = Math.min(Math.max(readDelay, 0.15) + 0.05, Math.max(0.08, tof * 0.62));
+          } else if (isFK) {
+            // The wall blocks his view and the ball swings: late reaction.
+            gk.shotReadTimer = Math.min(Math.max(readDelay, 0.2) + 0.12, Math.max(0.1, tof * 0.62));
+          } else {
+            gk.shotReadTimer = offLine > 2.2 ? Math.min(readDelay, tof * 0.55) : 0;
+          }
         }
         if (gk.shotReadTimer > 0) {
           this.steer(gk, gk.x, gk.z, 1, false, 0.2, dt);
           gk.sprinting = false;
           return;
         }
-        urgent = offLine <= 2.2;
-        mul = offLine <= 2.2 ? 1.6 : 0.72;
+        urgent = offLine <= 2.2 && !isFK;
+        mul = isFK ? 0.6 : offLine <= 2.2 ? 1.6 : 0.72;
       }
     }
 

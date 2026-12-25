@@ -3,7 +3,7 @@
 // Team 0 always attacks +z; team 1 always attacks -z.
 
 import { PERSONALITIES } from '../data/traits.js';
-import { deriveGkAttrs, GK_ATTRIBUTE_KEYS } from '../data/players.js';
+import { deriveGkAttrs, deriveFreeKick, GK_ATTRIBUTE_KEYS } from '../data/players.js';
 
 export const FIELD = {
   halfW: 22,
@@ -73,6 +73,21 @@ export function gkAttr(p, key) {
   const v = p?.attrs?.[key];
   if (Number.isFinite(v)) return v;
   return deriveGkAttr(p, key);
+}
+
+/** Free kick accuracy (midfielder set-piece attribute, derived when missing). */
+export function freeKickAttr(p) {
+  const v = p?.attrs?.freeKick;
+  return Number.isFinite(v) ? v : deriveFreeKick(p?.attrs ?? {});
+}
+
+/** True when a ball path segment from a to b hits a wall defender. */
+export function wallBlocksPath(px, pz, ax, ay, az, bx, by, bz) {
+  const { d, t } = pointSegment(px, pz, ax, az, bx, bz);
+  if (d > 0.62) return false;
+  const y = ay + (by - ay) * t;
+  // Jumping reach of a wall defender.
+  return y >= 0 && y <= 2.3;
 }
 
 /** How well a keeper reads danger (0.3..1); better positioning and reflexes read more. */
@@ -162,6 +177,11 @@ export function makeRuntimePlayer(src, team, teamIndex, attackDir, slot) {
     const raw = Number.isFinite(src.attrs?.[key]) ? src.attrs[key] : deriveGkAttr(src, key);
     attrs[key] = Math.round(clamp(LIVE_ATTR_BASE + (raw - LIVE_ATTR_BASE) * LIVE_ATTR_SPREAD, 25, 97));
   }
+  // Free kick accuracy always exists at runtime too (stored value or derived).
+  {
+    const raw = Number.isFinite(src.attrs?.freeKick) ? src.attrs.freeKick : deriveFreeKick(src.attrs ?? {});
+    attrs.freeKick = Math.round(clamp(LIVE_ATTR_BASE + (raw - LIVE_ATTR_BASE) * LIVE_ATTR_SPREAD, 25, 97));
+  }
   let staminaMax = 100 + Math.round(src.staminaBonus ?? 0);
   const isGK = src.role === 'GK';
   // Personality bonuses apply to your one character after the league-average compression.
@@ -210,6 +230,8 @@ export function makeRuntimePlayer(src, team, teamIndex, attackDir, slot) {
     smotherReadyAt: 0, shotSeqSeen: null, shotReadTimer: 0,
     holdTimer: 0, decisionTimer: 0.3, controlUntil: 0, receivedAt: -10,
     outOfPosition: false, misTimer: 0, ratingTick: 0,
+    // Free kick defensive wall
+    inWall: false, wallX: 0, wallZ: 0,
     // Discipline
     yellow: 0, sentOff: false,
     runAmount: 0, runPhase: Math.random() * Math.PI * 2,
@@ -218,6 +240,7 @@ export function makeRuntimePlayer(src, team, teamIndex, attackDir, slot) {
     stats: {
       goals: 0, assists: 0, shots: 0, shotsOnTarget: 0, passes: 0, passesCompleted: 0,
       keyPasses: 0, tackles: 0, interceptions: 0, saves: 0, blocks: 0, fouls: 0, touches: 0, misposition: 0,
+      freeKickGoals: 0, penaltyGoals: 0,
     },
   };
 }

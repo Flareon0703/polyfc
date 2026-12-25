@@ -62,6 +62,7 @@ export class MatchCore {
     this.cards = [];
     this.foulCooldown = 0;
     this.blockSeq = null;
+    this.wallBlockSeq = null;
     this.lastSentOff = null;
     this.lastCompletedPass = null;
     this.teamInPossession = null;
@@ -75,6 +76,9 @@ export class MatchCore {
       passKind: null, passTargetX: 0, passTargetZ: 0, isShot: false, shotBy: null, shotTeam: null, shotSeq: 0,
       shotRange: 0, assistCandidate: null, lastTouchTeam: null, lastTouchId: null,
       pickupLockId: null, pickupLockUntil: 0, lastSavedSeq: null, curve: 0,
+      // Set-piece shot markers: a direct free kick or penalty goal is credited
+      // to the taker and tracked for career titles.
+      setPieceType: null, setPieceBy: null, setPieceWall: null,
     };
 
     this.teams = [config.userTeam, config.oppTeam].map((cfg, index) => {
@@ -168,6 +172,18 @@ export class MatchCore {
       if (this.activeId !== this.proPlayer.id) { this.activeId = this.proPlayer.id; this.userCharge = 0; this.userShootArmed = false; }
       this.markActiveFlags();
       return;
+    }
+    // A free kick or penalty for your team locks the cursor on the taker.
+    const lockedSp = this.setPiece;
+    if (lockedSp && lockedSp.team === 0 && (lockedSp.type === 'freekick' || lockedSp.type === 'penalty')) {
+      const taker = this.playersById[lockedSp.takerId];
+      if (taker && !taker.sentOff) {
+        if (this.activeId !== taker.id) {
+          this.activeId = taker.id; this.userCharge = 0; this.userShootArmed = false; this.forcePass = null;
+        }
+        this.markActiveFlags();
+        return;
+      }
     }
     const t = this.teams[0];
     const outfield = t.outfield;
@@ -293,6 +309,7 @@ export class MatchCore {
     this.userShotType = 'normal';
     this.forcePass = null;
     this.setPiece = null;
+    if (this.clearWallFlags) this.clearWallFlags();
     this.celebration = null;
     this.replayBuffer = [];
     this.replayAcc = 0;
@@ -306,6 +323,7 @@ export class MatchCore {
     b.passTargetX = 0; b.passTargetZ = 0;
     b.isCornerCross = false; b.aerialRolls = null;
     b.shotBy = null; b.shotTeam = null; b.assistCandidate = null;
+    b.setPieceType = null; b.setPieceBy = null; b.setPieceWall = null;
     b.pickupLockId = null; b.lastSavedSeq = null;
     b.lastTouchTeam = null; b.lastTouchId = null;
     b.vx = 0; b.vy = 0; b.vz = 0; b.x = 0; b.z = 0; b.y = FIELD.ballR; b.curve = 0;
@@ -358,6 +376,8 @@ export class MatchCore {
     this.phase = 'halftime';
     this.userCharge = 0;
     this.userShootArmed = false;
+    this.setPiece = null;
+    this.clearWallFlags();
     for (const p of this.players) { p.vx = 0; p.vz = 0; p.sprinting = false; }
     this.emit({ type: 'halftime', score: [this.teams[0].score, this.teams[1].score] });
   }
@@ -374,6 +394,8 @@ export class MatchCore {
     this.phase = 'fulltime';
     this.userCharge = 0;
     this.userShootArmed = false;
+    this.setPiece = null;
+    this.clearWallFlags();
     for (const p of this.players) { p.vx = 0; p.vz = 0; p.sprinting = false; }
     this.finalizeRatings();
     this.emit({
@@ -425,26 +447,35 @@ export class MatchCore {
       return;
     }
 
+    // While you line up a free kick or penalty the game is stopped: players
+    // freeze and the match clock waits for your shot.
+    const userSetPiece = typeof this.isUserSetPiece === 'function' && this.isUserSetPiece();
     this.time += dt;
-    this.elapsed += dt;
-    if (this.half === 1 && !this.halfDone && this.elapsed >= this.totalSeconds / 2) {
-      this.enterHalftime();
-      return;
-    }
-    if (this.elapsed >= this.totalSeconds) {
-      this.enterFulltime();
-      return;
+    if (!userSetPiece) {
+      this.elapsed += dt;
+      if (this.half === 1 && !this.halfDone && this.elapsed >= this.totalSeconds / 2) {
+        this.enterHalftime();
+        return;
+      }
+      if (this.elapsed >= this.totalSeconds) {
+        this.enterFulltime();
+        return;
+      }
     }
 
     for (const t of this.teams) if (t.counterTimer > 0) t.counterTimer = Math.max(0, t.counterTimer - dt);
-    if (this.setPiece && this.time > this.setPiece.until) this.setPiece = null;
+    if (this.setPiece && this.time > this.setPiece.until) {
+      this.setPiece = null;
+      this.clearWallFlags();
+    }
     if (this.manualSwitchTimer > 0) this.manualSwitchTimer = Math.max(0, this.manualSwitchTimer - dt);
 
     const input = normalizeInput(rawInput);
     this.updateActiveSelection(false);
     this.handleUserActions(input, dt);
     // A penalty taker who waits too long loses the chance: the kick is taken for them.
-    if (this.setPiece?.type === 'penalty' && this.time > this.setPiece.takeAt + 5) {
+    // The user takes his own penalty and free kicks with the drawn aim line, never automatically.
+    if (this.setPiece?.type === 'penalty' && this.time > this.setPiece.takeAt + 5 && !this.isUserSetPiece()) {
       const taker = this.playersById[this.setPiece.takerId];
       if (taker && this.ball.owner === taker) this.shoot(taker, 0.7, 0, !taker.userChar, { shotType: 'normal' });
     }
@@ -669,30 +700,42 @@ export class MatchCore {
 
   movePlayers(dt, input) {
     const userActive = this.userControl !== 'ai' ? this.activePlayer() : null;
+    // Set piece waiting: nobody moves except the taker. In Goalkeeper mode the
+    // user keeper keeps his save controls, so only outfield play is frozen there.
+    const waitSp = this.setPiece;
+    const spHold = this.phase === 'play' && !!waitSp && (waitSp.type === 'freekick' || waitSp.type === 'penalty');
+    const freezeWait = spHold && this.userControl !== 'gk';
+    const spTakerId = freezeWait ? waitSp.takerId : null;
     for (const p of this.players) {
       if (p.sentOff) { p.vx = 0; p.vz = 0; p.sprinting = false; p.x = p.sentOffX ?? p.x; p.z = p.sentOffZ ?? p.z; continue; }
+      if (freezeWait && p.id !== spTakerId) {
+        p.vx = 0; p.vz = 0; p.sprinting = false;
+        continue;
+      }
       if (p === userActive) this.userControlPlayer(p, dt, input);
       else this.aiControlPlayer(p, dt);
       p.x += p.vx * dt;
       p.z += p.vz * dt;
     }
 
-    // Soft player-player separation.
-    for (let i = 0; i < this.players.length; i++) {
-      const a = this.players[i];
-      if (a.sentOff) continue;
-      for (let j = i + 1; j < this.players.length; j++) {
-        const c = this.players[j];
-        if (c.sentOff) continue;
-        let dx = c.x - a.x;
-        let dz = c.z - a.z;
-        let d = Math.hypot(dx, dz);
-        if (d < 0.86) {
-          if (d < 0.001) { dx = this.rng() - 0.5; dz = this.rng() - 0.5; d = Math.hypot(dx, dz) || 0.01; }
-          const push = (0.86 - d) / 2;
-          const nx = dx / d, nz = dz / d;
-          a.x -= nx * push; a.z -= nz * push;
-          c.x += nx * push; c.z += nz * push;
+    // Soft player-player separation (paused on a set piece so the wall holds).
+    if (!spHold) {
+      for (let i = 0; i < this.players.length; i++) {
+        const a = this.players[i];
+        if (a.sentOff) continue;
+        for (let j = i + 1; j < this.players.length; j++) {
+          const c = this.players[j];
+          if (c.sentOff) continue;
+          let dx = c.x - a.x;
+          let dz = c.z - a.z;
+          let d = Math.hypot(dx, dz);
+          if (d < 0.86) {
+            if (d < 0.001) { dx = this.rng() - 0.5; dz = this.rng() - 0.5; d = Math.hypot(dx, dz) || 0.01; }
+            const push = (0.86 - d) / 2;
+            const nx = dx / d, nz = dz / d;
+            a.x -= nx * push; a.z -= nz * push;
+            c.x += nx * push; c.z += nz * push;
+          }
         }
       }
     }

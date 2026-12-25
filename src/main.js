@@ -69,6 +69,8 @@ const app = {
   keys: new Set(),
   touch: { active: false, id: null, sx: 0, sy: 0 },
   touch2: { active: false, id: null, sx: 0, sy: 0 },
+  // Set-piece aim drag: press on the pitch, curve the line, release to shoot.
+  aim: { active: false, pointerId: null, captureEl: null, samples: [], aim: null, wallHit: false, startX: 0, startY: 0, moved: 0 },
   hudRefs: null,
   lookPreview: null,
   _lastScreen: null,
@@ -113,7 +115,165 @@ function resetInput() {
   if (knob) knob.style.transform = 'translate(0px, 0px)';
   const gkKnob = document.getElementById('gk-knob');
   if (gkKnob) gkKnob.style.transform = 'translate(0px, 0px)';
+  clearAim();
   releaseTouchButtons();
+}
+
+// ---------------------------------------------------------------------------
+// Set-piece line drawing (free kicks and penalties)
+// ---------------------------------------------------------------------------
+
+// HUD controls that must keep working as clicks/taps while a set piece waits.
+const AIM_IGNORE_SELECTOR = 'button, [data-action], input, select, textarea, a, .hud-touch, .hud-top, .hud-bottom, .hud-player, .hud-mini-wrap, .hud-setpiece, .gk-stick, .hud-charge, .hud-keys, .hud-banner, .hud-toast, .hud-commentary, .hud-replay';
+
+/** Drop the current drag and hide the aim guide. */
+function clearAim() {
+  const a = app.aim;
+  if (a) {
+    if (a.captureEl && a.pointerId != null) {
+      try { a.captureEl.releasePointerCapture?.(a.pointerId); } catch { /* capture already gone */ }
+    }
+    a.active = false;
+    a.pointerId = null;
+    a.captureEl = null;
+    a.samples = [];
+    a.aim = null;
+    a.wallHit = false;
+    a.moved = 0;
+  }
+  app.view?.clearAimLine?.();
+}
+
+/** Active user set piece for a pointer event, or null. */
+function setPieceAimContext(e) {
+  if (app.ui.screen !== 'match' || app.ui.modal) return null;
+  const eng = app.match?.engine;
+  if (!eng || eng.phase !== 'play') return null;
+  if (typeof eng.isUserSetPiece !== 'function' || !eng.isUserSetPiece()) return null;
+  if (e?.target?.closest?.(AIM_IGNORE_SELECTOR)) return null;
+  const info = eng.getSetPieceInfo?.();
+  return info ? { eng, info } : null;
+}
+
+/**
+ * Lateral bow of the drawn ground path relative to the ball→target chord.
+ * Positive bends toward n = (uz, -ux) — the same sign the engine uses.
+ */
+function drawnBend(info, targetX, goalZ) {
+  const samples = app.aim.samples;
+  if (!samples || samples.length < 2) return 0;
+  const bx = info.spotX ?? 0;
+  const bz = info.spotZ ?? 0;
+  const dx = targetX - bx;
+  const dz = goalZ - bz;
+  const D = Math.hypot(dx, dz);
+  if (D < 0.5) return 0;
+  const ux = dx / D;
+  const uz = dz / D;
+  const nx = uz;
+  const nz = -ux;
+  let midPerp = null;
+  let midDist = Infinity;
+  let weighted = 0;
+  let weightSum = 0;
+  for (const s of samples) {
+    const rx = s.x - bx;
+    const rz = s.z - bz;
+    const t = (rx * ux + rz * uz) / D;
+    if (t < 0.03 || t > 0.97) continue;
+    const perp = rx * nx + rz * nz;
+    const w = Math.sin(Math.PI * t);
+    weighted += perp * w;
+    weightSum += w;
+    const dd = Math.abs(t - 0.5);
+    if (dd < midDist) { midDist = dd; midPerp = perp; }
+  }
+  let bend = 0;
+  if (midPerp != null && midDist <= 0.22) bend = midPerp;
+  else if (weightSum > 0.05) bend = weighted / weightSum;
+  return Math.max(-10, Math.min(10, bend));
+}
+
+/** Turn a pointer position into an engine aim object and refresh the guide line. */
+function updateSetPieceAim(eng, info, clientX, clientY) {
+  const goalZ = info.goalZ ?? 32;
+  let target = app.view?.pointerToGoalPlane?.(clientX, clientY, goalZ) ?? null;
+  const ground = app.view?.pointerToGround?.(clientX, clientY) ?? null;
+  if (ground && Number.isFinite(ground.x) && Number.isFinite(ground.z)) {
+    app.aim.samples.push({ x: ground.x, z: ground.z });
+    if (app.aim.samples.length > 160) app.aim.samples.shift();
+  }
+  if (!target) {
+    // Goal plane edge-on or off-screen: project the ball→ground line onto it.
+    if (!ground) return;
+    const bz = ground.z - info.spotZ;
+    const t = Math.abs(bz) > 0.2 ? (goalZ - info.spotZ) / bz : 1;
+    const k = t > 0 ? t : 1;
+    target = { x: info.spotX + (ground.x - info.spotX) * k, y: 1.0 };
+  }
+  const targetX = Math.max(-5.5, Math.min(5.5, target.x));
+  const targetY = Math.max(0.12, Math.min(4.5, target.y));
+  const bend = info.type === 'freekick' ? drawnBend(info, targetX, goalZ) : 0;
+  const D = Math.hypot(targetX - info.spotX, goalZ - info.spotZ);
+  const power = Math.max(0.7, Math.min(0.95, 0.7 + 0.25 * Math.min(1, D / 30)));
+  const aim = { targetX, targetY, bend, power };
+  app.aim.aim = aim;
+  const prev = eng.previewUserSetPiece?.(aim);
+  if (prev && Array.isArray(prev.points) && prev.points.length >= 2) {
+    app.aim.wallHit = !!prev.wallHit;
+    app.view?.setAimLine?.(prev.points, { wallHit: !!prev.wallHit, type: info.type });
+  } else if (!prev) {
+    app.aim.wallHit = false;
+  }
+}
+
+function onAimPointerDown(e) {
+  if (app.aim?.active) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  const ctx = setPieceAimContext(e);
+  if (!ctx) return;
+  const a = app.aim;
+  a.active = true;
+  a.pointerId = e.pointerId;
+  a.captureEl = e.target;
+  try { e.target?.setPointerCapture?.(e.pointerId); } catch { /* drag still works inside the window */ }
+  a.samples = [];
+  a.aim = null;
+  a.wallHit = false;
+  a.startX = e.clientX;
+  a.startY = e.clientY;
+  a.moved = 0;
+  app.view?.clearAimLine?.();
+  if (e.cancelable) e.preventDefault();
+  updateSetPieceAim(ctx.eng, ctx.info, e.clientX, e.clientY);
+}
+
+function onAimPointerMove(e) {
+  const a = app.aim;
+  if (!a?.active || e.pointerId !== a.pointerId) return;
+  // A mouse button released outside the window ends the drag instead of aiming on.
+  if (e.pointerType === 'mouse' && e.buttons === 0) { clearAim(); return; }
+  const eng = app.match?.engine;
+  if (!eng || eng.phase !== 'play') { clearAim(); return; }
+  if (typeof eng.isUserSetPiece === 'function' && !eng.isUserSetPiece()) { clearAim(); return; }
+  const info = eng.getSetPieceInfo?.();
+  if (!info) { clearAim(); return; }
+  a.moved = Math.max(a.moved, Math.hypot(e.clientX - a.startX, e.clientY - a.startY));
+  if (e.cancelable) e.preventDefault();
+  updateSetPieceAim(eng, info, e.clientX, e.clientY);
+}
+
+function onAimPointerUp(e) {
+  const a = app.aim;
+  if (!a?.active || e.pointerId !== a.pointerId) return;
+  const eng = app.match?.engine;
+  const aim = a.aim;
+  const moved = a.moved;
+  const cancelled = e.type === 'pointercancel';
+  clearAim();
+  if (cancelled || !eng || !aim || moved < 12) return;
+  if (typeof eng.isUserSetPiece === 'function' && !eng.isUserSetPiece()) return;
+  eng.strikeUserSetPiece?.(aim);
 }
 
 function baseTeam(clubId, styleId, players) {
@@ -376,7 +536,7 @@ function leaveMatch(targetScreen) {
   document.body.classList.remove('in-match');
   const hud = $('hud-root');
   if (hud) hud.classList.add('hidden');
-  hud?.classList.remove('hud-celebrate', 'replaying');
+  hud?.classList.remove('hud-celebrate', 'replaying', 'setpiece');
 }
 
 // ---------------------------------------------------------------------------
@@ -609,6 +769,7 @@ function extractLiveResult(m) {
       minute: e.minute, clubId: e.team === 0 ? m.userClub.id : m.oppClub.id,
     };
     if (e.ownGoal) g.ownGoal = true;
+    if (e.setPiece) g.setPiece = e.setPiece;
     if (e.team === 0) goalsFor.push(g); else goalsAgainst.push(g);
   }
   const s = eng.getMatchStats();
@@ -635,6 +796,8 @@ function extractLiveResult(m) {
       assists: pro?.stats.assists ?? 0,
       motm: eng.getMotm()?.id === 'pro',
       minutesPlayed: 90,
+      freeKickGoals: pro?.stats.freeKickGoals ?? 0,
+      penaltyGoals: pro?.stats.penaltyGoals ?? 0,
     },
   };
 }
@@ -831,17 +994,18 @@ function processEvents(evs) {
         const scoreText = `${eng.teams[0].score} – ${eng.teams[1].score}`;
         const score = `${eng.teams[0].score}-${eng.teams[1].score}`;
         const teamCode = ev.team === 0 ? userS : oppS;
+        const setPieceSub = ev.setPiece === 'penalty' ? 'Penalty' : ev.setPiece === 'freekick' ? 'Free kick' : null;
         // TV-style goal card over the celebration camera.
         showGoalCard(app, {
           isUser, minute: ev.minute, scorerName: ev.scorerName, assistName: ev.assistName,
-          ownGoal: ev.ownGoal, teamCode, scoreText, userS, oppS,
+          ownGoal: ev.ownGoal, teamCode, scoreText, userS, oppS, setPiece: ev.setPiece ?? null,
         }, isUser ? 3600 : 3200);
         if (isUser) {
-          addCommentary(app, `${ev.minute}' GOAL! ${ev.scorerName}${ev.ownGoal ? ' (own goal)' : ''}${ev.assistName ? ` — assist ${ev.assistName}` : ''}. ${userS} ${score} ${oppS}.`, 'goal');
+          addCommentary(app, `${ev.minute}' GOAL! ${ev.scorerName}${setPieceSub ? ` (${setPieceSub.toLowerCase()})` : ev.ownGoal ? ' (own goal)' : ''}${ev.assistName ? ` — assist ${ev.assistName}` : ''}. ${userS} ${score} ${oppS}.`, 'goal');
           app.sfx.goal();
           app.view.pulse(0.95);
         } else {
-          addCommentary(app, `${ev.minute}' Goal for ${oppS}: ${ev.scorerName}${ev.assistName ? ` (assist ${ev.assistName})` : ''}. ${userS} ${score} ${oppS}.`, 'concede');
+          addCommentary(app, `${ev.minute}' Goal for ${oppS}: ${ev.scorerName}${setPieceSub ? ` (${setPieceSub.toLowerCase()})` : ''}${ev.assistName ? ` (assist ${ev.assistName})` : ''}. ${userS} ${score} ${oppS}.`, 'concede');
           app.sfx.crowd('groan');
           app.view.pulse(0.45);
         }
@@ -853,7 +1017,8 @@ function processEvents(evs) {
         if (ev.user) {
           const p = eng.playersById[ev.playerId];
           const who = p?.name ?? 'you';
-          const line = aerial === 'header'
+          const setPieceShot = ev.setPiece === 'penalty' ? `Penalty struck by ${who}!` : ev.setPiece === 'freekick' ? `Free kick from ${who}!` : null;
+          const line = setPieceShot ?? (aerial === 'header'
             ? `Header from ${who}!`
             : aerial === 'volley'
               ? `Volley from ${who}!`
@@ -863,7 +1028,7 @@ function processEvents(evs) {
                   ? (ev.timed ? `Timed power shot from ${who}!` : `Power shot from ${who}!`)
                   : ev.shotType === 'chip'
                     ? (ev.timed ? `Timed chip from ${who}!` : `Chip shot from ${who}!`)
-                    : (ev.timed ? `Timed finish by ${who}!` : `Shot from ${who}!`);
+                    : (ev.timed ? `Timed finish by ${who}!` : `Shot from ${who}!`));
           say(line, 'chance', 700);
           snd('kick', 0.2);
           if (aerial) {
@@ -927,12 +1092,16 @@ function processEvents(evs) {
         break;
       }
       case 'penalty': {
+        const userTakes = typeof eng.isUserSetPiece === 'function' && eng.isUserSetPiece();
         say(`Penalty to ${ev.team === 0 ? userS : oppS}! ${ev.takerName} will take it.`, 'chance', 0, true);
         m.lastCmAt = now;
-        if (app.match?.engine?.activePlayer) {
-          const taker = app.match.engine.activePlayer();
-          if (taker && taker.userChar) say('Take your penalty: hold SHOOT, release to score.', 'info', 0, true);
-        }
+        if (userTakes) say('Penalty! Drag from the ball to where you want it to go, then release.', 'info', 0, true);
+        break;
+      }
+      case 'freekick': {
+        const userTakes = typeof eng.isUserSetPiece === 'function' && eng.isUserSetPiece();
+        if (userTakes) say(`Free kick to ${userS}! ${ev.takerName} will take it. Draw your line around the wall.`, 'chance', 0, true);
+        else say(`Free kick to ${ev.team === 0 ? userS : oppS}.`, 'info', 700);
         break;
       }
       case 'block': {
@@ -1093,6 +1262,7 @@ function frame(now) {
         return;
       }
     }
+    if (app.aim?.active && !(eng.isUserSetPiece?.())) clearAim();
     app.view.updateMatch(dt, eng);
     updateHud(app, dt);
   } else if (app.view.mode === 'showcase') {
@@ -1789,6 +1959,12 @@ document.addEventListener('pointerdown', (e) => {
   if (eng.skipReplay()) resetInput();
 });
 
+// Draw a line on the pitch to take a penalty or free kick.
+window.addEventListener('pointerdown', onAimPointerDown);
+window.addEventListener('pointermove', onAimPointerMove, { passive: false });
+window.addEventListener('pointerup', onAimPointerUp);
+window.addEventListener('pointercancel', onAimPointerUp);
+
 document.addEventListener('input', (e) => {
   // Camera sliders update live without re-rendering the panel (a re-render
   // would drop the drag). The label and the pitch preview change at once.
@@ -1889,6 +2065,7 @@ document.addEventListener('keyup', (e) => {
 
 window.addEventListener('blur', () => {
   app.keys.clear();
+  if (app.aim?.active) clearAim();
   if (app.input.shootHeld) {
     app.input.shootHeld = false;
     app.input.shootUpEdge = true;

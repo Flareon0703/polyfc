@@ -5,7 +5,11 @@ import { CLUBS } from '../src/data/clubs.js';
 import { getStyleEngine } from '../src/data/playstyles.js';
 import { DIFFICULTIES, POSITIONS, POSITION_ORDER } from '../src/data/origins.js';
 import { buildClubLineup, boostLineup } from '../src/engine/lineup.js';
-import { createCareerState, getCareerMatchSetup, simulateCareerMatch, finalizeCareerRound, contributionCount } from '../src/engine/career.js';
+import {
+  createCareerState, getCareerMatchSetup, simulateCareerMatch, finalizeCareerRound, contributionCount,
+  upgradeProAttribute, getCareerTitles, CAREER_TITLES,
+} from '../src/engine/career.js';
+import { FREEKICK_ATTRIBUTE_KEYS, ALL_ATTRIBUTE_KEYS, ATTRIBUTE_LABELS, deriveFreeKick } from '../src/data/players.js';
 import {
   PERSONALITIES, PERSONALITY_ORDER, PLAYSTYLE_GROUPS, PLAYSTYLE_LIST, normalizeTraits,
 } from '../src/data/traits.js';
@@ -886,6 +890,304 @@ check('preset competitive', comp.preset.id === 'competitive' && comp.preset.pass
   const low = run(40);
   const high = run(95);
   check('goalkeeper attributes change save reach', low === 0 && high === 1, `low diving saves=${low}, high diving saves=${high}`);
+}
+
+// 18. Free kick accuracy, drawn free kicks and penalties, titles and horror tackles.
+{
+  const empty = { mx: 0, mz: 0, pass: false, through: false, shootHeld: false, shootDown: false, shootUp: false, switchPlayer: false };
+  const newMid = (seed = 7) => createCareerState({ name: 'Nico Tempo', position: 'CM', originId: 'dockyard', styleId: 'press', clubId: 'bayern', seed });
+
+  // 18a. Free kick accuracy: a midfielder-only attribute.
+  const midState = newMid();
+  const stState = createCareerState({ name: 'Rio Nine', position: 'ST', originId: 'dockyard', styleId: 'press', clubId: 'bayern', seed: 7 });
+  const gkState = createCareerState({ name: 'Kai Glove', position: 'GK', originId: 'dockyard', styleId: 'press', clubId: 'liverpool', seed: 5 });
+  check('free kick accuracy is a midfield attribute option',
+    FREEKICK_ATTRIBUTE_KEYS.length === 1 && FREEKICK_ATTRIBUTE_KEYS[0] === 'freeKick'
+    && ATTRIBUTE_LABELS.freeKick === 'Free kick accuracy' && ALL_ATTRIBUTE_KEYS.includes('freeKick')
+    && Number.isFinite(midState.pro.attrs.freeKick) && midState.pro.role === 'MID'
+    && deriveFreeKick({ passing: 80, shooting: 70 }) === Math.round(80 * 0.55 + 70 * 0.45),
+    `freeKick=${midState.pro.attrs.freeKick} derived=${deriveFreeKick({ passing: 80, shooting: 70 })}`);
+  midState.development.skillPoints = 5; stState.development.skillPoints = 5; gkState.development.skillPoints = 5;
+  const beforeFk = midState.pro.attrs.freeKick;
+  const midUp = upgradeProAttribute(midState, 'freeKick');
+  const stUp = upgradeProAttribute(stState, 'freeKick');
+  const gkUp = upgradeProAttribute(gkState, 'freeKick');
+  check('only a midfielder can upgrade free kick accuracy',
+    midUp.ok === true && midState.pro.attrs.freeKick === beforeFk + 1 && !stUp.ok && !gkUp.ok,
+    `mid ${beforeFk}->${midState.pro.attrs.freeKick} st=${stUp.ok} gk=${gkUp.ok}`);
+  const setup = getCareerMatchSetup(newMid());
+  const proLineup = setup.userLineup.find((p) => p.isPro);
+  check('your career pro keeps free kick accuracy in the match lineup',
+    proLineup?.role === 'MID' && Number.isFinite(proLineup.attrs.freeKick) && proLineup.attrs.freeKick >= 25,
+    `freeKick=${proLineup?.attrs.freeKick}`);
+
+  // 18b. Titles unlock only past 50 free kick goals and past 100 penalty goals.
+  const titleState = newMid();
+  titleState.careerTotals.freeKickGoals = 50; titleState.careerTotals.penaltyGoals = 100;
+  const atLine = getCareerTitles(titleState);
+  titleState.careerTotals.freeKickGoals = 51; titleState.careerTotals.penaltyGoals = 101;
+  const pastLine = getCareerTitles(titleState);
+  check('career titles unlock past 50 free kicks and 100 penalties',
+    CAREER_TITLES.length === 2 && atLine.length === 2 && atLine.every((t) => !t.earned) && pastLine.every((t) => t.earned)
+    && pastLine[0].name === 'Free Kick Maestro' && pastLine[1].name === 'Penalty Kick Maestro'
+    && pastLine[0].target === 51 && pastLine[1].target === 101,
+    `${atLine.map((t) => `${t.name} ${t.count}/${t.target}`).join(', ')} -> earned ${pastLine.filter((t) => t.earned).length}/2`);
+  const simState = newMid(11);
+  const sim = simulateCareerMatch(simState);
+  sim.pro.freeKickGoals = 51; sim.pro.penaltyGoals = 101;
+  const simRev = finalizeCareerRound(simState, sim);
+  const simTitles = simRev.titles ?? [];
+  check('the career report counts free kick and penalty goals for the titles',
+    simState.careerTotals.freeKickGoals === 51 && simState.stats.freeKickGoals === 51
+    && simState.careerTotals.penaltyGoals === 101 && simState.stats.penaltyGoals === 101
+    && simTitles.length === 2 && simTitles.every((t) => t.earned)
+    && simState.milestones.freeKickMaestro === true && simState.milestones.penaltyKickMaestro === true,
+    `fk=${simState.careerTotals.freeKickGoals} pen=${simState.careerTotals.penaltyGoals} milestones=${!!simState.milestones.freeKickMaestro}/${!!simState.milestones.penaltyKickMaestro}`);
+
+  // 18c. Free kick: play stops, everyone freezes, the cursor locks on the taker,
+  // and the normal buttons do nothing until the drawn shot is released.
+  const fkEng = makeEngine();
+  fkEng.phase = 'play';
+  const fkVictim = fkEng.activePlayer();
+  fkVictim.x = 8; fkVictim.z = 3;
+  const fkFouler = fkEng.teams[1].outfield.find((q) => q.role === 'DEF');
+  fkFouler.x = 8; fkFouler.z = 1.6;
+  fkEng.teams[1].outfield.forEach((q) => { if (q !== fkFouler) { q.x = -6; q.z = -10; } });
+  fkEng.rng = () => 0.5;
+  const fkFoul = fkEng.commitFoul(fkFouler, fkVictim, 'slide');
+  fkEng.drainEvents();
+  const fkSp = fkEng.setPiece;
+  const fkInfo = fkEng.getSetPieceInfo();
+  check('a free kick outside the box stops play for you',
+    fkFoul?.type === 'foul' && fkFoul.penalty === false && fkFoul.card == null
+    && fkSp?.type === 'freekick' && fkSp.team === 0 && fkSp.takerId === fkVictim.id
+    && fkEng.isUserSetPiece() === true && fkEng.activePlayer() === fkVictim && fkEng.ball.owner === fkVictim
+    && fkInfo?.type === 'freekick' && fkInfo.hasWall && fkInfo.wall.length >= 2 && fkInfo.freeKick >= 25,
+    `sp=${fkSp?.type} taker=${fkSp?.takerId} wall=${fkInfo?.wall?.length} freeKick=${fkInfo?.freeKick}`);
+  const fkStart = new Map(fkEng.players.filter((q) => q.id !== fkSp.takerId).map((q) => [q.id, { x: q.x, z: q.z }]));
+  const fkClock = fkEng.elapsed;
+  let fkAutoShots = 0; let fkAutoPasses = 0;
+  for (let i = 0; i < 600; i++) {
+    fkEng.step(1 / 60, empty);
+    for (const e of fkEng.drainEvents()) { if (e.type === 'shot') fkAutoShots++; if (e.type === 'pass') fkAutoPasses++; }
+  }
+  let fkDrift = 0;
+  for (const q of fkEng.players) {
+    if (q.id === fkSp.takerId || q.sentOff) continue;
+    const s = fkStart.get(q.id);
+    fkDrift = Math.max(fkDrift, Math.hypot(q.x - s.x, q.z - s.z));
+  }
+  check('everyone freezes and the game waits for your free kick',
+    fkEng.setPiece?.type === 'freekick' && fkEng.isUserSetPiece() && fkAutoShots === 0 && fkAutoPasses === 0
+    && fkEng.ball.owner === fkVictim && fkEng.activePlayer() === fkVictim
+    && fkDrift < 0.05 && Math.abs(fkEng.elapsed - fkClock) < 1e-6,
+    `setPiece=${fkEng.setPiece?.type} shots=${fkAutoShots} passes=${fkAutoPasses} drift=${fkDrift.toFixed(3)} clock=${(fkEng.elapsed - fkClock).toFixed(2)}`);
+  fkEng.handleUserActions({ ...empty, shootDown: true, shootHeld: true }, 1 / 60);
+  fkEng.handleUserActions({ ...empty, shootUp: true, pass: true, through: true }, 1 / 60);
+  check('shoot and pass buttons do nothing during your free kick',
+    fkEng.ball.owner === fkVictim && fkEng.setPiece?.type === 'freekick' && fkEng.userCharge === 0
+    && fkEng.drainEvents().every((e) => e.type !== 'shot' && e.type !== 'pass'));
+
+  // 18d. Aim preview: the wall blocks a straight line; a curved line goes around it.
+  const wallEng = makeEngine();
+  wallEng.phase = 'play';
+  const wVictim = wallEng.activePlayer();
+  wVictim.x = 0; wVictim.z = 14;
+  const wFouler = wallEng.teams[1].outfield.find((q) => q.role === 'DEF');
+  wFouler.x = 0; wFouler.z = 12.6;
+  wallEng.teams[1].outfield.forEach((q) => { if (q !== wFouler) { q.x = -8; q.z = -12; } });
+  wallEng.rng = () => 0.5;
+  wallEng.commitFoul(wFouler, wVictim, 'slide');
+  wallEng.drainEvents();
+  const wallStraight = wallEng.previewUserSetPiece({ targetX: 2.5, targetY: 1.0, bend: 0, power: 0.9 });
+  wallEng.strikeUserSetPiece({ targetX: 2.5, targetY: 1.0, bend: 0, power: 0.9 });
+  const wallEvs = [];
+  for (let i = 0; i < 180; i++) {
+    wallEng.step(1 / 60, empty);
+    wallEvs.push(...wallEng.drainEvents());
+    if (wallEng.phase !== 'play') break;
+  }
+  check('a straight free kick into the wall is blocked',
+    wallStraight?.wallHit === true && wallEvs.some((e) => e.type === 'block' && e.wall === true) && !wallEvs.some((e) => e.type === 'goal'),
+    `previewHit=${wallStraight?.wallHit} events=${wallEvs.map((e) => e.type).join(',')}`);
+  const curveEng = makeEngine();
+  curveEng.phase = 'play';
+  const cVictim = curveEng.activePlayer();
+  cVictim.x = 4; cVictim.z = 12;
+  const cFouler = curveEng.teams[1].outfield.find((q) => q.role === 'DEF');
+  cFouler.x = 4; cFouler.z = 10.6;
+  curveEng.teams[1].outfield.forEach((q) => { if (q !== cFouler) { q.x = -8; q.z = -12; } });
+  curveEng.rng = () => 0.5;
+  curveEng.commitFoul(cFouler, cVictim, 'slide');
+  curveEng.drainEvents();
+  const straightLine = curveEng.previewUserSetPiece({ targetX: 0, targetY: 0.9, bend: 0, power: 0.85 });
+  const curledLine = curveEng.previewUserSetPiece({ targetX: 0, targetY: 0.9, bend: 4, power: 0.85 });
+  check('a curved aim line goes around the wall',
+    straightLine?.wallHit === true && curledLine?.wallHit === false && curledLine?.points?.length >= 2 && straightLine.points.length >= 2,
+    `straightHit=${straightLine?.wallHit} curledHit=${curledLine?.wallHit} points=${curledLine?.points?.length}`);
+
+  // 18e. A drawn free kick scores and is counted as a free kick goal.
+  const goalEng = makeEngine();
+  goalEng.phase = 'play';
+  const gVictim = goalEng.activePlayer();
+  gVictim.x = 8; gVictim.z = 3;
+  const gFouler = goalEng.teams[1].outfield.find((q) => q.role === 'DEF');
+  gFouler.x = 8; gFouler.z = 1.6;
+  goalEng.teams[1].outfield.forEach((q) => { if (q !== gFouler) { q.x = -6; q.z = -10; } });
+  goalEng.rng = () => 0.5;
+  goalEng.commitFoul(gFouler, gVictim, 'slide');
+  goalEng.drainEvents();
+  const fkAim = { targetX: -3.2, targetY: 2.0, bend: 0, power: 0.95 };
+  const fkPrev = goalEng.previewUserSetPiece(fkAim);
+  const fkStruck = goalEng.strikeUserSetPiece(fkAim);
+  const fkShot = goalEng.drainEvents().find((e) => e.type === 'shot');
+  const fkGoalEvs = [];
+  for (let i = 0; i < 300; i++) {
+    goalEng.step(1 / 60, empty);
+    fkGoalEvs.push(...goalEng.drainEvents());
+    if (goalEng.phase !== 'play') break;
+  }
+  const fkGoal = fkGoalEvs.find((e) => e.type === 'goal');
+  check('your drawn free kick scores and counts as a free kick goal',
+    fkPrev?.points?.length >= 2 && fkStruck === true && fkShot?.setPiece === 'freekick'
+    && fkGoal?.setPiece === 'freekick' && fkGoal?.scorerId === gVictim.id && gVictim.stats.freeKickGoals === 1,
+    `struck=${fkStruck} goal=${!!fkGoal} fkGoals=${gVictim.stats.freeKickGoals}`);
+
+  // 18f. A penalty waits for the drawn shot (never automatic) and a corner scores.
+  const penEng = makeEngine();
+  penEng.phase = 'play';
+  const penVictim = penEng.teams[0].outfield.find((q) => q.role === 'FWD');
+  penVictim.x = 0; penVictim.z = 28.2;
+  const penFouler = penEng.teams[1].outfield.find((q) => q.role === 'DEF');
+  penFouler.x = 0; penFouler.z = 29.4;
+  penEng.teams[1].outfield.forEach((q) => { if (q !== penFouler) { q.x = -6; q.z = 10; } });
+  penEng.rng = () => 0.7;
+  const penFoul = penEng.commitFoul(penFouler, penVictim, 'slide');
+  penEng.drainEvents();
+  const penSp = penEng.setPiece;
+  const penClock = penEng.elapsed;
+  const penStart = new Map(penEng.players.filter((q) => q.id !== penSp?.takerId).map((q) => [q.id, { x: q.x, z: q.z }]));
+  let penAuto = 0;
+  for (let i = 0; i < 600; i++) {
+    penEng.step(1 / 60, empty);
+    penAuto += penEng.drainEvents().filter((e) => e.type === 'shot').length;
+  }
+  let penDrift = 0;
+  for (const q of penEng.players) {
+    if (q.id === penSp?.takerId || q.sentOff) continue;
+    const s = penStart.get(q.id);
+    penDrift = Math.max(penDrift, Math.hypot(q.x - s.x, q.z - s.z));
+  }
+  check('a penalty in the box waits for your drawn shot, never automatic',
+    penFoul?.penalty === true && penSp?.type === 'penalty' && penSp.team === 0
+    && penEng.isUserSetPiece() && penEng.activePlayer()?.id === penSp.takerId && penEng.ball.owner?.id === penSp.takerId
+    && penAuto === 0 && penEng.setPiece?.type === 'penalty' && Math.abs(penEng.elapsed - penClock) < 1e-6 && penDrift < 0.05,
+    `taker=${penEng.playersById[penSp?.takerId]?.name} auto=${penAuto} setPiece=${penEng.setPiece?.type} drift=${penDrift.toFixed(3)}`);
+  const penTaker = penEng.playersById[penSp.takerId];
+  const penAim = { targetX: 2.6, targetY: 1.2, bend: 0, power: 0.95 };
+  const penPrev = penEng.previewUserSetPiece(penAim);
+  const penStruck = penEng.strikeUserSetPiece(penAim);
+  const penShot = penEng.drainEvents().find((e) => e.type === 'shot');
+  const penEvs = [];
+  for (let i = 0; i < 300; i++) {
+    penEng.step(1 / 60, empty);
+    penEvs.push(...penEng.drainEvents());
+    if (penEng.phase !== 'play') break;
+  }
+  const penGoal = penEvs.find((e) => e.type === 'goal');
+  check('your drawn penalty scores and counts as a penalty goal',
+    penPrev?.points?.length >= 2 && penStruck === true && penShot?.setPiece === 'penalty'
+    && penGoal?.setPiece === 'penalty' && penGoal?.scorerId === penTaker.id && penTaker.stats.penaltyGoals === 1,
+    `struck=${penStruck} goal=${!!penGoal} penGoals=${penTaker.stats.penaltyGoals}`);
+
+  // 18g. Career pro (midfielder): the free kick locks on your pro, never a team-mate.
+  const proState = newMid(7);
+  const proSetup = getCareerMatchSetup(proState);
+  const proClub = CLUBS[proState.pro.clubId];
+  const proOpp = CLUBS[proSetup.info.oppId];
+  const proEng = new MatchEngine({
+    userTeam: { clubId: proState.pro.clubId, name: proClub.name, code: proClub.code, shortName: proClub.shortName, styleId: proState.pro.styleId, style: getStyleEngine(proState.pro.styleId), players: proSetup.userLineup },
+    oppTeam: { clubId: proSetup.info.oppId, name: proOpp.name, code: proOpp.code, shortName: proOpp.shortName, styleId: proOpp.playstyle, style: getStyleEngine(proOpp.playstyle), players: proSetup.oppLineup },
+    minutes: 4, difficultyId: 'pro', difficulty: DIFFICULTIES.pro, preset: 'authentic', userControl: 'pro', userIsHome: true, seed: 12, proPosLabel: 'Midfielder',
+  });
+  proEng.phase = 'play';
+  const pro = proEng.proPlayer;
+  pro.x = 8; pro.z = 3;
+  const proFouler = proEng.teams[1].outfield.find((q) => q.role === 'DEF');
+  proFouler.x = 8; proFouler.z = 1.6;
+  proEng.teams[1].outfield.forEach((q) => { if (q !== proFouler) { q.x = -6; q.z = -10; } });
+  proEng.rng = () => 0.5;
+  proEng.commitFoul(proFouler, pro, 'slide');
+  proEng.drainEvents();
+  const proInfo = proEng.getSetPieceInfo();
+  check('your midfielder pro takes and aims his own free kicks',
+    proEng.userControl === 'pro' && pro?.role === 'MID' && Number.isFinite(pro.attrs.freeKick)
+    && proEng.isUserSetPiece() && proInfo?.type === 'freekick' && proInfo.takerId === pro.id
+    && proEng.activePlayer() === pro && proEng.setPiece.wall.length >= 2 && proInfo.freeKick === pro.attrs.freeKick,
+    `pro=${pro?.name} role=${pro?.role} freeKick=${pro?.attrs.freeKick} active=${proEng.activePlayer()?.name}`);
+
+  // 18h. Horror tackles: aggressive AI opponents foul often, giving free kicks and penalties.
+  const runHorror = (oz) => {
+    const eng = makeEngine();
+    eng.phase = 'play';
+    const owner = eng.teams[0].outfield.find((q) => q.role === 'FWD');
+    const def = eng.teams[1].outfield.find((q) => q.role === 'DEF');
+    eng.teams[1].outfield.forEach((q) => { if (q !== def) { q.x = -15; q.z = -20; } });
+    eng.teams[0].outfield.forEach((q) => { if (q !== owner) { q.x = 12; q.z = 0; } });
+    // In the box the defender dives in even while the attacker is still settling the ball.
+    owner.x = 0; owner.z = oz; owner.vx = 0; owner.vz = 0; owner.dirX = 0; owner.dirZ = 1; owner.controlUntil = oz === 28.2 ? 5.4 : 0;
+    def.x = 0; def.z = oz - 1.3; def.tackleCooldown = 0; def.stunTimer = 0; def.lungeTimer = 0; def.slideTimer = 0;
+    const b = eng.ball;
+    b.owner = owner; b.x = owner.x; b.z = owner.z + 0.6; b.y = 0.42; b.vx = 0; b.vy = 0; b.vz = 0; b.inPass = false; b.isShot = false;
+    eng.setPiece = null; eng.time = 5; eng.foulCooldown = 0; eng.rng = () => 0.5;
+    eng.resolveAITackles();
+    const ev = eng.drainEvents().find((e) => e.type === 'foul');
+    return { eng, ev };
+  };
+  const hIn = runHorror(28.2);
+  const hOut = runHorror(18);
+  check('AI horror tackles give penalties in the box and free kicks outside',
+    hIn.ev?.kind === 'horror' && hIn.ev.penalty === true && hIn.ev.card == null && hIn.eng.setPiece?.type === 'penalty'
+    && hIn.eng.setPiece.team === 0 && hIn.eng.isUserSetPiece()
+    && hOut.ev?.kind === 'horror' && hOut.ev.penalty === false && hOut.eng.setPiece?.type === 'freekick'
+    && hOut.eng.setPiece.team === 0 && hOut.eng.setPiece.wall.length >= 2 && hOut.eng.isUserSetPiece(),
+    `inBox=${hIn.ev?.penalty}/${hIn.eng.setPiece?.type} outBox=${hOut.ev?.penalty}/${hOut.eng.setPiece?.type} wall=${hOut.eng.setPiece?.wall?.length}`);
+
+  // 18i. Dead Ball PlayStyle boosts a drawn free kick.
+  const kickSpeed = (styles) => {
+    const eng = makeEngine();
+    eng.phase = 'play';
+    const taker = eng.activePlayer();
+    taker.playstyles = styles;
+    taker.x = 8; taker.z = 3;
+    const fouler = eng.teams[1].outfield.find((q) => q.role === 'DEF');
+    fouler.x = 8; fouler.z = 1.6;
+    eng.teams[1].outfield.forEach((q) => { if (q !== fouler) { q.x = -6; q.z = -10; } });
+    eng.rng = () => 0.5;
+    eng.commitFoul(fouler, taker, 'slide');
+    eng.drainEvents();
+    eng.strikeUserSetPiece({ targetX: 2.8, targetY: 1.5, bend: 4, power: 0.9 });
+    const b = eng.ball;
+    return Math.hypot(b.vx, b.vy, b.vz);
+  };
+  const plainKick = kickSpeed([]);
+  const deadKick = kickSpeed(['deadball']);
+  check('Dead Ball makes a drawn free kick faster', deadKick > plainKick * 1.03, `plain=${plainKick.toFixed(2)} deadball=${deadKick.toFixed(2)}`);
+
+  // 18j. Throw-ins still let the other players move (the freeze is only for free kicks and penalties).
+  const throwEng = makeEngine();
+  throwEng.phase = 'play';
+  throwEng.restartThrowIn(0, 1);
+  throwEng.updateActiveSelection(true);
+  throwEng.drainEvents();
+  const tStart = new Map(throwEng.players.map((q) => [q.id, { x: q.x, z: q.z }]));
+  for (let i = 0; i < 30; i++) throwEng.step(1 / 60, empty);
+  let tMoved = 0;
+  for (const q of throwEng.players) {
+    const s = tStart.get(q.id);
+    if (Math.hypot(q.x - s.x, q.z - s.z) > 0.08) tMoved++;
+  }
+  check('a throw-in does not freeze the other players', throwEng.setPiece?.type === 'throwin' && tMoved >= 2, `setPiece=${throwEng.setPiece?.type} moved=${tMoved}`);
 }
 
 console.log(failed ? `FAILED ${failed}` : 'ALL FEATURE CHECKS PASSED');

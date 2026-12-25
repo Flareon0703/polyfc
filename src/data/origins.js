@@ -29,6 +29,8 @@ export const POSITIONS = {
     short: 'CM',
     blurb: 'Set the tempo. Link every phase of play.',
     base: { pace: 64, shooting: 60, passing: 72, dribbling: 68, defending: 58, physical: 60 },
+    // Starting point for the midfielder free kick accuracy attribute.
+    freeKickBase: 74,
     targetContributions: 5,
   },
   DF: {

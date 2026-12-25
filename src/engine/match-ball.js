@@ -1,7 +1,7 @@
 // Ball physics, goals, saves, posts, out-of-bounds restarts and pickups for the
 // live match engine. Methods are mixed into MatchEngine.prototype by match.js.
 
-import { FIELD, clamp, keeperSkill, pointSegment, gkAttr } from './match-helpers.js';
+import { FIELD, clamp, keeperSkill, pointSegment, gkAttr, wallBlocksPath } from './match-helpers.js';
 import {
   blockChance, receiveReachBonus, interceptRadiusBonus, gkReachBonus, gkStandingBonus,
   gkDiveReachBonus, gkPickupRadiusBonus, gkSaveChanceBonus, wantsThrowIn,
@@ -76,6 +76,8 @@ export default {
 
     // A defender with the Block PlayStyle can throw himself in front of a shot.
     this.tryBlocks();
+    // A free kick struck straight into the defensive wall is blocked by it.
+    this.tryWallBlocks(prevX, prevY, prevZ);
     // Attackers can head or volley a cross/lofted pass before it lands.
     this.tryAerialShots();
     this.checkGoalkeeperSaves();
@@ -224,6 +226,7 @@ export default {
     } else {
       const side = (pred.x - gk.x) >= 0 ? 1 : -1;
       b.isShot = false;
+      b.setPieceType = null; b.setPieceBy = null; b.setPieceWall = null;
       b.passTeam = null;
       b.passTargetId = null;
       b.passFromId = null;
@@ -309,6 +312,19 @@ export default {
       this.recalcRating(scorer);
     }
 
+    // A goal straight from a free kick or penalty is credited to the taker and
+    // counted for the career titles (deflections and rebounds are not).
+    let setPieceGoal = null;
+    if (scorer && shotShooter === scorer && !ownGoal && b.setPieceType) {
+      if (b.setPieceType === 'freekick') {
+        setPieceGoal = 'freekick';
+        scorer.stats.freeKickGoals = (scorer.stats.freeKickGoals ?? 0) + 1;
+      } else if (b.setPieceType === 'penalty') {
+        setPieceGoal = 'penalty';
+        scorer.stats.penaltyGoals = (scorer.stats.penaltyGoals ?? 0) + 1;
+      }
+    }
+
     // Conceding hurts the keeper and the defenders at once, so the rating
     // drops on the HUD the moment the goal goes in.
     const conceding = this.teams[1 - teamIndex];
@@ -324,6 +340,7 @@ export default {
       assistId: assist?.id ?? null,
       assistName: assist?.name ?? null,
       ownGoal,
+      setPiece: setPieceGoal,
       minute: this.getMinute(),
       score: [this.teams[0].score, this.teams[1].score],
     };
@@ -338,6 +355,9 @@ export default {
     b.passFromId = null;
     b.passKind = null;
     b.pickupLockId = null;
+    b.setPieceType = null;
+    b.setPieceBy = null;
+    b.setPieceWall = null;
 
     this.phase = 'goal';
     this.goalTimer = 4.4;
@@ -347,6 +367,7 @@ export default {
     // Freeze the last seconds of play for the slow-motion goal replay.
     this.captureReplay(teamIndex);
     this.setPiece = null;
+    this.clearWallFlags();
     this.userCharge = 0;
     this.userShootArmed = false;
 
@@ -457,6 +478,9 @@ export default {
     b.aerialRolls = null;
     b.lastTouchTeam = null;
     b.lastTouchId = null;
+    b.setPieceType = null;
+    b.setPieceBy = null;
+    b.setPieceWall = null;
   },
 
   restartThrowIn(teamIndex, side) {
@@ -620,6 +644,7 @@ export default {
       // Deflect the ball away from goal.
       const side = p.x >= 0 ? 1 : -1;
       b.isShot = false; b.shotBy = null; b.shotTeam = null; b.assistCandidate = null; b.curve = 0;
+      b.setPieceType = null; b.setPieceBy = null; b.setPieceWall = null;
       b.vx = side * (4 + this.rng() * 5) - b.vx * 0.25;
       b.vz = -b.vz * 0.35;
       b.vy = 2 + this.rng() * 2;
@@ -630,6 +655,34 @@ export default {
       this.emit({ type: 'block', playerId: p.id, team: p.teamIndex });
       return;
     }
+  },
+
+  /** A free kick struck straight into the defensive wall is blocked by it. */
+  tryWallBlocks(prevX, prevY, prevZ) {
+    const b = this.ball;
+    if (!b.isShot || b.setPieceType !== 'freekick' || !b.setPieceWall?.length) return false;
+    if (this.wallBlockSeq === b.shotSeq) return false;
+    for (const w of b.setPieceWall) {
+      const p = this.playersById[w.id];
+      if (!p || p.sentOff) continue;
+      if (!wallBlocksPath(w.x, w.z, prevX, prevY, prevZ, b.x, b.y, b.z)) continue;
+      this.wallBlockSeq = b.shotSeq;
+      // Deflect the ball off the wall and back into play.
+      const side = w.x >= 0 ? 1 : -1;
+      b.isShot = false;
+      b.shotBy = null; b.shotTeam = null; b.assistCandidate = null; b.curve = 0;
+      b.setPieceType = null; b.setPieceBy = null; b.setPieceWall = null;
+      b.vx = side * (2.5 + this.rng() * 3) - b.vx * 0.2;
+      b.vz = -Math.abs(b.vz) * 0.3;
+      b.vy = 1.8 + this.rng() * 1.8;
+      b.pickupLockId = p.id; b.pickupLockUntil = this.time + 0.25;
+      b.lastTouchTeam = p.teamIndex; b.lastTouchId = p.id;
+      p.kickTimer = 0.2;
+      p.stats.blocks = (p.stats.blocks ?? 0) + 1;
+      this.emit({ type: 'block', playerId: p.id, team: p.teamIndex, wall: true });
+      return true;
+    }
+    return false;
   },
 
   /** AI attackers attack crosses and lofted passes with their head or a volley. */
@@ -675,6 +728,8 @@ export default {
     const canUse = (p) => {
       if (p.sentOff || p.stunTimer > 0 || p.kickTimer > 0 || p.lungeTimer > 0) return false;
       if (b.pickupLockId === p.id && this.time < b.pickupLockUntil) return false;
+      // A free-kick wall blocks the shot; it does not catch it.
+      if (b.isShot && b.setPieceType === 'freekick' && b.setPieceWall?.some((w) => w.id === p.id)) return false;
       // Do not trap a high cross for the user: leave it in the air so a SHOOT
       // press can turn it into a header or a volley.
       if (p === activeUser && b.inPass && b.passKind === 'cross' && b.y > 1.0) return false;

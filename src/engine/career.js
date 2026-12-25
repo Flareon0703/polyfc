@@ -55,7 +55,31 @@ function round1(v) {
 }
 
 function newStats() {
-  return { apps: 0, goals: 0, assists: 0, motm: 0, ratingSum: 0, wins: 0, draws: 0, losses: 0, cleanSheets: 0 };
+  return {
+    apps: 0, goals: 0, assists: 0, motm: 0, ratingSum: 0, wins: 0, draws: 0, losses: 0, cleanSheets: 0,
+    freeKickGoals: 0, penaltyGoals: 0,
+  };
+}
+
+// Career titles: earned when the career totals go past the threshold.
+export const CAREER_TITLES = [
+  {
+    id: 'freeKickMaestro', name: 'Free Kick Maestro', stat: 'freeKickGoals', threshold: 50,
+    unit: 'free kick goals', desc: 'Score more than 50 free kick goals in club matches.',
+  },
+  {
+    id: 'penaltyKickMaestro', name: 'Penalty Kick Maestro', stat: 'penaltyGoals', threshold: 100,
+    unit: 'penalty goals', desc: 'Score more than 100 penalty goals in club matches.',
+  },
+];
+
+/** The title list with live progress from the saved career totals. */
+export function getCareerTitles(state) {
+  const totals = state?.careerTotals ?? {};
+  return CAREER_TITLES.map((t) => {
+    const count = Math.max(0, Math.floor(Number(totals[t.stat]) || 0));
+    return { ...t, count, target: t.threshold + 1, earned: count > t.threshold };
+  });
 }
 
 /** What counts toward the season target: goals + assists, or clean sheets for a goalkeeper. */
@@ -480,6 +504,10 @@ export function finalizeCareerRound(state, result) {
   // 5. Pro performance.
   const proGoals = result.pro?.goals ?? result.goalsFor.filter((g) => g.playerId === 'pro').length;
   const proAssists = result.pro?.assists ?? result.goalsFor.filter((g) => g.assistId === 'pro').length;
+  const proFreeKickGoals = Math.max(0, Math.round(Number(result.pro?.freeKickGoals
+    ?? result.goalsFor.filter((g) => g.playerId === 'pro' && g.setPiece === 'freekick').length) || 0));
+  const proPenaltyGoals = Math.max(0, Math.round(Number(result.pro?.penaltyGoals
+    ?? result.goalsFor.filter((g) => g.playerId === 'pro' && g.setPiece === 'penalty').length) || 0));
   const rating = round1(clamp(result.pro?.rating ?? 6.5, 4.5, 10));
   const motm = !!result.pro?.motm;
   const previousAvg = seasonAvg(state);
@@ -498,6 +526,8 @@ export function finalizeCareerRound(state, result) {
     block.apps++;
     block.goals += proGoals;
     block.assists += proAssists;
+    block.freeKickGoals = (block.freeKickGoals ?? 0) + proFreeKickGoals;
+    block.penaltyGoals = (block.penaltyGoals ?? 0) + proPenaltyGoals;
     if (cleanSheet) block.cleanSheets = (block.cleanSheets ?? 0) + 1;
     block.ratingSum += rating;
     if (motm) block.motm++;
@@ -575,6 +605,10 @@ export function finalizeCareerRound(state, result) {
     unlockMilestone('derbyWin', 'Derby Joy', `${rivalry.name} glory`,
       `${club.shortName} won ${rivalry.name} ${result.gf}-${result.ga}. The streets of ${club.city} will be loud tonight.`);
   }
+  if (state.careerTotals.freeKickGoals > 50) unlockMilestone('freeKickMaestro', 'Title', `${state.pro.name} earns the title: Free Kick Maestro`,
+    `More than 50 free kick goals in a ${club.shortName} shirt. The stands hold their breath whenever you stand over the ball.`);
+  if (state.careerTotals.penaltyGoals > 100) unlockMilestone('penaltyKickMaestro', 'Title', `${state.pro.name} earns the title: Penalty Kick Maestro`,
+    `More than 100 penalties scored. Twelve yards out, the keeper knows where it is going and still cannot stop it.`);
 
   // 9. Headline and review.
   const headline = careerHeadline({
@@ -595,7 +629,11 @@ export function finalizeCareerRound(state, result) {
     goalsFor: result.goalsFor, goalsAgainst: result.goalsAgainst, stats: result.stats,
     rivalry: rivalry ? { id: rivalry.id, name: rivalry.name } : null,
     headline,
-    pro: { rating, goals: proGoals, assists: proAssists, motm, minutes: result.pro?.minutesPlayed ?? 70 },
+    pro: {
+      rating, goals: proGoals, assists: proAssists, motm, minutes: result.pro?.minutesPlayed ?? 70,
+      freeKickGoals: proFreeKickGoals, penaltyGoals: proPenaltyGoals,
+    },
+    titles: getCareerTitles(state),
     deltas: {
       sp, xp: xpGain, styleXP: styleGain,
       reputation: round1(state.ratings.reputation - before.reputation),
@@ -667,6 +705,7 @@ export function resolveCareerDecision(state, optionIndex) {
 
 export function upgradeProAttribute(state, key) {
   if (!(key in state.pro.attrs)) return { ok: false, msg: 'Unknown attribute.' };
+  if (key === 'freeKick' && state.pro.role !== 'MID') return { ok: false, msg: 'Only midfielders train free kick accuracy.' };
   if (state.development.skillPoints <= 0) return { ok: false, msg: 'No attribute points left. Play matches to earn more.' };
   if (state.pro.attrs[key] >= 99) return { ok: false, msg: 'That attribute is already maxed out.' };
   const candidate = { ...state.pro.attrs, [key]: state.pro.attrs[key] + 1 };

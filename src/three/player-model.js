@@ -346,6 +346,18 @@ export function createPlayerModel({ kit, number = 10, isGK = false, seed = 0, lo
       head.rotation.x = 0.36;
     }
 
+    // Defensive wall: upright, arms guarding in front, feet apart, no run cycle.
+    if (p.inWall && !p.isGK && !p.celebrate && !p.dejected && !(p.stunTimer > 0)
+      && !(p.slideTimer > 0) && !(p.diveTimer > 0) && !(p.headerTimer > 0)) {
+      rig.rotation.set(0.02, 0, 0);
+      rig.position.y = 0;
+      legL.rotation.set(0.04, 0, 0.07);
+      legR.rotation.set(-0.04, 0, -0.07);
+      armL.rotation.set(-0.62, 0, 0.16);
+      armR.rotation.set(-0.62, 0, -0.16);
+      head.rotation.set(0.06, 0, 0);
+    }
+
     group.position.set(p.x, 0, p.z);
     const dx = p.dirX || 0;
     const dz = p.dirZ || 1;

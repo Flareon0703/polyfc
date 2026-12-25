@@ -3,6 +3,7 @@
 
 import {
   FIELD, clamp, dist2, baseSpeed, staminaFactor, laneStats, norm2, isUserChar, gkAttr,
+  freeKickAttr, wallBlocksPath,
 } from './match-helpers.js';
 import { TIMED_ZONE, SHOT_TYPES } from '../data/gameplay.js';
 import {
@@ -13,6 +14,121 @@ import {
 } from './trait-effects.js';
 
 const GRAVITY = 20;
+const SET_PIECE_DRAG = 0.16;
+const SET_PIECE_CURVE_DECAY = 0.35;
+
+/**
+ * Solve the launch for a drawn set-piece shot so the ball reaches
+ * (targetX, targetY) on the goal plane while bowing sideways by `bend` metres
+ * at mid-flight. A small numeric solve matches the engine's drag, curve decay
+ * and discrete integration; the preview uses this same launch.
+ */
+function solveSetPieceLaunch({ ballX, ballY, ballZ, goalZ, targetX, targetY, bend, speed }) {
+  const dx0 = targetX - ballX;
+  const dz0 = goalZ - ballZ;
+  const D = Math.hypot(dx0, dz0) || 1e-6;
+  const ux = dx0 / D;
+  const uz = dz0 / D;
+  // Lateral axis: a shot toward +z with a positive bend bows toward +x.
+  const nx = uz;
+  const nz = -ux;
+  const T = clamp(D / Math.max(speed, 8), 0.12, 2.2);
+  // Limit the bow to what a struck ball can bend in this flight time.
+  const maxBend = Math.min(10, 5.2 * T);
+  const bendWanted = clamp(bend, -maxBend, maxBend);
+  const steps = Math.max(8, Math.round(T * 120));
+  const dt = T / steps;
+  const half = Math.floor(steps / 2);
+
+  // Discrete unit responses of the engine physics (drag 0.16, curve decay 0.35):
+  // ax = x response to initial vx, gx = x response to the curve acceleration,
+  // zT/zH = z response to initial vz at the goal plane and at half time.
+  let axT = 0; let axH = 0; let gxT = 0; let gxH = 0; let zT = 0; let zH = 0;
+  {
+    let x1 = 0; let v1 = 1;
+    let x2 = 0; let v2 = 0; let c2 = 1;
+    let z3 = 0; let v3 = 1;
+    for (let i = 1; i <= steps; i++) {
+      v2 += c2 * dt;
+      c2 *= Math.exp(-SET_PIECE_CURVE_DECAY * dt);
+      x1 += v1 * dt; x2 += v2 * dt; z3 += v3 * dt;
+      const drag = Math.exp(-SET_PIECE_DRAG * dt);
+      v1 *= drag; v2 *= drag; v3 *= drag;
+      if (i === half) { axH = x1; gxH = x2; zH = z3; }
+    }
+    axT = x1; gxT = x2; zT = z3;
+  }
+  // Initial vz so the ball crosses the goal plane exactly at time T.
+  const vz0 = dz0 / Math.max(zT, 1e-6);
+  // The z path is fixed by T, so only vx and the curve shape the sideways bow.
+  // Both are linear: x(T) = dx0 fixes vx for a chosen curve, and the bow at
+  // T/2 fixes the curve analytically.
+  const chordMidX = dx0 * 0.5;
+  const chordMidZ = dz0 * 0.5;
+  const ratioA = axH / Math.max(axT, 1e-6);
+  const zMid = vz0 * zH;
+  const K = gxH - gxT * ratioA;
+  const baseLat = (dx0 * ratioA - chordMidX) * nx + (zMid - chordMidZ) * nz;
+  const bendPerCurve = K * nx;
+  const curveFor = (b) => (Math.abs(bendPerCurve) > 1e-9 ? (b - baseLat) / bendPerCurve : 0);
+  let bendEff = bendWanted;
+  let curve = curveFor(bendEff);
+  let vx0 = (dx0 - curve * gxT) / Math.max(axT, 1e-6);
+  const MAX_CURVE = 200; const MAX_VX = 38;
+  for (let k = 0; k < 8; k++) {
+    if (Number.isFinite(curve) && Math.abs(curve) <= MAX_CURVE && Math.abs(vx0) <= MAX_VX) break;
+    bendEff *= 0.65;
+    curve = curveFor(bendEff);
+    vx0 = (dx0 - curve * gxT) / Math.max(axT, 1e-6);
+  }
+  if (!Number.isFinite(curve) || Math.abs(curve) > MAX_CURVE || Math.abs(vx0) > MAX_VX) {
+    bendEff = 0; curve = 0; vx0 = dx0 / Math.max(axT, 1e-6);
+  }
+  const vy = (targetY - ballY + 0.5 * GRAVITY * T * T + 0.5 * GRAVITY * T * (1 / 90)) / T;
+  return { vx: vx0, vy, vz: vz0, curve, T, bend: bendEff };
+}
+
+/** Predict a solved set-piece flight with the same physics as updateBall. */
+function simulateSetPiecePath(ballX, ballY, ballZ, goalZ, launch, wallPts = []) {
+  const dt = 1 / 120;
+  let x = ballX; let y = ballY; let z = ballZ;
+  let vx = launch.vx; let vy = launch.vy; let vz = launch.vz; let curve = launch.curve;
+  const points = [{ x, y, z }];
+  let wallHit = false;
+  const maxSteps = Math.ceil((launch.T * 1.15 + 0.15) / dt);
+  for (let i = 0; i < maxSteps; i++) {
+    const px = x; const py = y; const pz = z;
+    vy -= GRAVITY * dt;
+    if (curve) {
+      vx += curve * dt;
+      curve *= Math.exp(-SET_PIECE_CURVE_DECAY * dt);
+      if (Math.abs(curve) < 0.1) curve = 0;
+    }
+    x += vx * dt;
+    y += vy * dt;
+    z += vz * dt;
+    const drag = Math.exp(-SET_PIECE_DRAG * dt);
+    vx *= drag;
+    vz *= drag;
+    if (y <= FIELD.ballR) {
+      y = FIELD.ballR;
+      if (vy < -1.4) vy = -vy * 0.5; else vy = 0;
+    }
+    if (wallPts.length) {
+      for (const w of wallPts) {
+        if (wallBlocksPath(w.x, w.z, px, py, pz, x, y, z)) { wallHit = true; break; }
+      }
+    }
+    if (z >= goalZ) {
+      const span = z - pz;
+      const t = span > 1e-6 ? (goalZ - pz) / span : 1;
+      points.push({ x: px + (x - px) * t, y: Math.max(0, py + (y - py) * t), z: goalZ });
+      break;
+    }
+    if (i % 4 === 0) points.push({ x, y, z });
+  }
+  return { points, wallHit };
+}
 
 export default {
   // -----------------------------------------------------------------------
@@ -25,6 +141,9 @@ export default {
     // Goalkeeper mode: only the keeper, with the save stick and distribution.
     if (this.userControl === 'gk') { this.gkUserActions(p, input, dt); return; }
     if (p.stunTimer > 0) { this.userCharge = 0; this.userShootArmed = false; return; }
+    // User free kick or penalty: normal shoot/pass buttons do nothing. The shot
+    // comes from the drawn aim line (strikeUserSetPiece).
+    if (this.isUserSetPiece()) { this.userCharge = 0; this.userShootArmed = false; return; }
 
     if (input.switchPlayer && this.userControl === 'team') this.manualSwitch();
 
@@ -92,6 +211,15 @@ export default {
       p.vx = 0; p.vz = 0; p.sprinting = false;
       p.x += (0 - p.x) * 0.3;
       p.z += (this.setPiece.spotZ - p.attackDir * 1.25 - p.z) * 0.3;
+      return;
+    }
+    // User free kick: the taker stays behind the ball while you draw the shot line.
+    if (this.isUserSetPiece() && this.setPiece.type === 'freekick' && this.setPiece.takerId === p.id) {
+      const sp = this.setPiece;
+      p.vx = 0; p.vz = 0; p.sprinting = false;
+      p.x += ((sp.spotX ?? p.x) - p.x) * 0.3;
+      p.z += ((sp.spotZ - p.attackDir * 0.6) - p.z) * 0.3;
+      p.dirX = 0; p.dirZ = p.attackDir;
       return;
     }
     if (p.lungeTimer > 0) {
@@ -473,7 +601,12 @@ export default {
     this.teamInPossession = from.teamIndex;
     this.forcePass = null;
     this.userCharge = 0;
+    b.setPieceType = null;
+    b.setPieceBy = null;
+    b.setPieceWall = null;
     if (corner) this.setPiece = null;
+    else if (this.setPiece?.type === 'freekick' && this.setPiece.takerId === from.id) this.setPiece = null;
+    this.clearWallFlags();
     this.emit({ type: 'pass', playerId: from.id, team: from.teamIndex, user, cross, lofted, through, corner });
   },
 
@@ -643,12 +776,18 @@ export default {
     b.pickupLockUntil = this.time + 0.5;
     b.lastTouchTeam = p.teamIndex;
     b.lastTouchId = p.id;
-    // A penalty ends the moment the kick is struck.
-    if (this.setPiece?.type === 'penalty') { this.setPiece = null; this.penalty = null; }
+    // A penalty or free kick ends the moment the taker strikes the ball.
+    const spShot = setPieceShot ? this.setPiece : null;
+    b.setPieceType = spShot ? spShot.type : null;
+    b.setPieceBy = spShot ? p.id : null;
+    b.setPieceWall = spShot?.type === 'freekick' ? this._snapshotWall(spShot) : null;
+    if (spShot?.type === 'penalty') { this.setPiece = null; this.penalty = null; }
+    else if (spShot?.type === 'freekick' && spShot.takerId === p.id) this.setPiece = null;
+    this.clearWallFlags();
 
     this.teamInPossession = p.teamIndex;
     this.userCharge = 0;
-    this.emit({ type: 'shot', playerId: p.id, team: p.teamIndex, user: !isAI, timed, shotType });
+    this.emit({ type: 'shot', playerId: p.id, team: p.teamIndex, user: !isAI, timed, shotType, setPiece: spShot ? spShot.type : null });
   },
 
   // -----------------------------------------------------------------------
@@ -791,6 +930,9 @@ export default {
     b.shotBy = null;
     b.shotTeam = null;
     b.assistCandidate = null;
+    b.setPieceType = null;
+    b.setPieceBy = null;
+    b.setPieceWall = null;
     b.vx = (this.rng() - 0.5) * (p.isGK ? 9 : 10);
     b.vz = dir * (17 + this.rng() * 4 + (kick - 70) * 0.05);
     b.vy = 5.2 + this.rng() * 1.2 + (kick - 70) * 0.008;
@@ -908,14 +1050,61 @@ export default {
   resolveAITackles() {
     const owner = this.ball.owner;
     if (!owner || owner.isGK) return;
-    if (this.setPiece?.type === 'penalty') return;
+    const sp = this.setPiece;
+    if (sp && (sp.type === 'freekick' || sp.type === 'penalty')) return;
     const oppTeam = this.teams[1 - owner.teamIndex];
     const userActive = this.userControl !== 'ai' ? this.activePlayer() : null;
+    // Horror tackles: the opponent AI lunges in wildly against the user's team,
+    // giving away free kicks and penalties instead of defending well.
+    const horrorMode = oppTeam.index === 1 && owner.teamIndex === 0
+      && (this.userControl === 'team' || this.userControl === 'pro');
+    const ownGoalZ = -oppTeam.attackDir * FIELD.halfL;
     for (const p of oppTeam.outfield) {
       if (p === userActive || p.sentOff) continue;
       if (p.tackleCooldown > 0 || p.stunTimer > 0 || p.lungeTimer > 0 || p.slideTimer > 0) continue;
-      if (this.time < owner.controlUntil) continue;
       const d = dist2(p.x, p.z, this.ball.x, this.ball.z);
+      if (horrorMode) {
+        // In the box the defenders panic: they dive in from further out and do
+        // not wait for the attacker to settle the ball, so box fouls are common.
+        const goalDist = (owner.z - ownGoalZ) * oppTeam.attackDir;
+        const inBox = goalDist < FIELD.boxDepth && Math.abs(owner.x) < FIELD.boxHalfW;
+        // Let an attacker who is driving at goal in the final third get into the
+        // box: the panic foul comes inside instead of a free kick on the edge.
+        const drive = owner.team.attackDir;
+        const drivingIn = owner.dirZ * drive > 0.25 && owner.vz * drive > 1.0;
+        const atBoxEdge = !inBox && goalDist < FIELD.boxDepth + 16
+          && Math.abs(owner.x) < FIELD.boxHalfW + 6;
+        if (atBoxEdge && drivingIn) continue;
+        if (d > (inBox ? 3.2 : 2.15)) continue;
+        if (!inBox && this.time < owner.controlUntil) continue;
+        p.tackleCooldown = 0.45 + this.rng() * 0.3;
+        p.kickTimer = 0.12;
+        const slide = this.rng() < (p.role === 'FWD' ? 0.45 : 0.78);
+        const hx = owner.x - p.x; const hz = owner.z - p.z; const hl = Math.hypot(hx, hz) || 1;
+        // Very low chance to win the ball: this is a bad defender, not a good one.
+        let winChance = 0.04 + (p.attrs.defending - owner.attrs.dribbling) * 0.003;
+        winChance = clamp(winChance, 0.02, 0.22);
+        if (this.rng() < winChance) {
+          if (slide) {
+            p.slideTimer = 0.32; p.slideSucceeded = true; p.slideDirX = hx / hl; p.slideDirZ = hz / hl;
+          }
+          this.stealBall(p, owner, slide ? 'slide' : 'tackle');
+          return;
+        }
+        if (slide) {
+          p.slideDirX = hx / hl; p.slideDirZ = hz / hl;
+          p.slideTimer = 0.38; p.slideSucceeded = false; p.stunTimer = Math.max(p.stunTimer, 0.42);
+          this.emit({ type: 'tackleStart', kind: 'slide', playerId: p.id });
+        } else {
+          p.lungeDirX = hx / hl; p.lungeDirZ = hz / hl;
+          p.lungeTimer = 0.24; p.lungeResolved = true;
+          this.emit({ type: 'tackleStart', kind: 'lunge', playerId: p.id });
+        }
+        // Mistimed horror challenge: almost always a foul (a penalty in the box).
+        this.maybeFoul(p, owner, 'horror');
+        return;
+      }
+      if (this.time < owner.controlUntil) continue;
       if (d > 1.45) continue;
       p.tackleCooldown = 1.15 + this.rng() * 0.4;
       let chance = 0.25 + (p.attrs.defending - owner.attrs.dribbling) * 0.006 + (p.team.style.tackleBonus ?? 0);
@@ -960,12 +1149,21 @@ export default {
     if (this.time < (this.foulCooldown ?? 0)) return false;
     if (tackler.sentOff || victim.sentOff || tackler === victim) return false;
     if (tackler.teamIndex === victim.teamIndex || tackler.isGK) return false;
-    if (this.setPiece?.type === 'penalty') return false;
+    if (this.setPiece && (this.setPiece.type === 'freekick' || this.setPiece.type === 'penalty')) return false;
     if (dist2(tackler.x, tackler.z, victim.x, victim.z) > 3.0) return false;
-    const base = kind === 'slide' ? 0.26 : kind === 'lunge' ? 0.11 : 0.045;
+    const base = kind === 'horror' ? 0.9 : kind === 'slide' ? 0.26 : kind === 'lunge' ? 0.11 : 0.045;
     let prob = base * foulChanceMul(tackler, kind);
-    if ((tackler.team.style.press ?? 1) >= 1.2) prob += 0.03;
-    prob = clamp(prob, 0, 0.6);
+    if (kind === 'horror') {
+      // In the box almost every horror tackle is a penalty.
+      const attackDir = tackler.team.attackDir;
+      const ownGoalZ = -attackDir * FIELD.halfL;
+      const goalDist = (victim.z - ownGoalZ) * attackDir;
+      if (goalDist < FIELD.boxDepth && Math.abs(victim.x) < FIELD.boxHalfW) prob = 0.97;
+      prob = clamp(prob, 0, 0.97);
+    } else {
+      if ((tackler.team.style.press ?? 1) >= 1.2) prob += 0.03;
+      prob = clamp(prob, 0, 0.6);
+    }
     if (this.rng() >= prob) return false;
     this.commitFoul(tackler, victim, kind);
     return true;
@@ -992,7 +1190,10 @@ export default {
     let card = null;
     if (!fouler.isGK) {
       const r = this.rng();
-      if (throughOnGoal && !inBox && kind !== 'tackle' && r < 0.45) card = 'red';
+      if (kind === 'horror') {
+        // Horror tackles are mostly just fouls; keep cards rare so the AI stays on the pitch.
+        if (r < 0.035) card = (fouler.yellow ?? 0) >= 1 ? 'second-yellow' : 'yellow';
+      } else if (throughOnGoal && !inBox && kind !== 'tackle' && r < 0.45) card = 'red';
       else if (kind === 'slide' && r > 0.985) card = 'red';
       else if (r < (inBox ? 0.32 : kind === 'slide' ? 0.34 : 0.18)) card = (fouler.yellow ?? 0) >= 1 ? 'second-yellow' : 'yellow';
     }
@@ -1021,6 +1222,9 @@ export default {
     b.passTeam = null; b.passTargetId = null; b.passFromId = null; b.passKind = null;
     b.shotBy = null; b.shotTeam = null; b.assistCandidate = null;
     b.pickupLockId = null; b.curve = 0; b.vx = 0; b.vy = 0; b.vz = 0;
+    b.setPieceType = null; b.setPieceBy = null; b.setPieceWall = null;
+    this.setPiece = null;
+    this.clearWallFlags();
     this.lastCompletedPass = null;
     this.userCharge = 0; this.userShootArmed = false; this.forcePass = null;
     this.foulCooldown = this.time + 0.8;
@@ -1038,14 +1242,21 @@ export default {
     return ev;
   },
 
-  /** Free kick to `teamIndex` at (x, z): taker gets the ball and opponents retreat 4.2 m. */
+  /** Free kick to `teamIndex` at (x, z): taker gets the ball, a wall forms and opponents retreat 9.15 m. */
   restartFreeKick(teamIndex, x, z, preferredId = null) {
     const t = this.teams[teamIndex];
     const halfW = FIELD.halfW; const halfL = FIELD.halfL;
     const dir = t.attackDir;
     const sx = clamp(x, -halfW + 2.0, halfW - 2.0);
     const sz = clamp(z, -halfL + 3.0, halfL - 3.0);
-    let taker = preferredId ? t.outfield.find((p) => p.id === preferredId && !p.sentOff) : null;
+    this.setPiece = null;
+    this.clearWallFlags();
+    let taker = null;
+    // The career pro takes his team's free kicks when he is on the pitch.
+    if (teamIndex === 0 && this.userControl === 'pro' && this.proPlayer && !this.proPlayer.sentOff && this.proPlayer.role !== 'GK') {
+      taker = this.proPlayer;
+    }
+    if (!taker && preferredId) taker = t.outfield.find((p) => p.id === preferredId && !p.sentOff) ?? null;
     if (!taker) {
       let bd = Infinity;
       for (const p of t.outfield) {
@@ -1054,15 +1265,6 @@ export default {
       }
     }
     if (!taker) return;
-    for (const o of this.teams[1 - teamIndex].outfield) {
-      if (o.sentOff) continue;
-      const dx = o.x - sx; const dz = o.z - sz; const d = Math.hypot(dx, dz) || 1;
-      if (d < 4.2) {
-        const push = 4.2 - d;
-        o.x = clamp(o.x + (dx / d) * push, -halfW + 1, halfW - 1);
-        o.z = clamp(o.z + (dz / d) * push, -halfL + 1, halfL - 1);
-      }
-    }
     this.placeBall(sx, sz);
     taker.x = clamp(sx, -halfW + 1, halfW - 1);
     taker.z = clamp(sz - dir * 1.15, -halfL + 1.1, halfL - 1.1);
@@ -1072,8 +1274,71 @@ export default {
     this.giveBall(taker, 'freekick');
     taker.controlUntil = this.time + 0.35;
     taker.decisionTimer = 0.22;
-    this.setPiece = { type: 'freekick', team: teamIndex, takerId: taker.id, until: this.time + 2.8 };
-    this.emit({ type: 'freekick', team: teamIndex, takerId: taker.id });
+
+    // Defensive wall: up to three outfield defenders ~9.15 m from the ball on
+    // the line to goal, spread across the shooting angle.
+    const opp = this.teams[1 - teamIndex];
+    const goalZ = dir * halfL;
+    const dGoal = Math.hypot(0 - sx, goalZ - sz);
+    const wallIds = [];
+    if (dGoal > FIELD.boxDepth && dGoal <= 34 && Math.abs(sx) <= Math.max(14, dGoal * 0.8)) {
+      const ux = (0 - sx) / dGoal;
+      const uz = (goalZ - sz) / dGoal;
+      const nx = uz; const nz = -ux;
+      const wallDist = Math.min(9.15, Math.max(4.5, dGoal - 4.5));
+      const cx = sx + ux * wallDist;
+      const cz = sz + uz * wallDist;
+      const order = { DEF: 0, MID: 1, FWD: 2 };
+      const cands = opp.outfield
+        .filter((p) => !p.sentOff && !p.userChar)
+        .sort((a, b) => (order[a.role] ?? 3) - (order[b.role] ?? 3)
+          || Math.hypot(a.x - sx, a.z - sz) - Math.hypot(b.x - sx, b.z - sz));
+      const wallPlayers = cands.slice(0, 3);
+      const spreads = wallPlayers.length === 3 ? [-0.85, 0, 0.85]
+        : wallPlayers.length === 2 ? [-0.5, 0.5] : [0];
+      wallPlayers.forEach((o, i) => {
+        const off = spreads[i] ?? 0;
+        o.inWall = true;
+        o.wallX = clamp(cx + nx * off, -halfW + 0.8, halfW - 0.8);
+        o.wallZ = clamp(cz + nz * off, -halfL + 1.0, halfL - 1.0);
+        o.x = o.wallX; o.z = o.wallZ;
+        o.vx = 0; o.vz = 0; o.sprinting = false;
+        o.lungeTimer = 0; o.slideTimer = 0; o.stunTimer = 0; o.kickTimer = 0;
+        const fx = sx - o.x; const fz = sz - o.z; const fl = Math.hypot(fx, fz) || 1;
+        o.dirX = fx / fl; o.dirZ = fz / fl;
+        wallIds.push(o.id);
+      });
+    }
+    // Everyone else keeps the required distance behind the ball.
+    const wallSet = new Set(wallIds);
+    for (const o of opp.outfield) {
+      if (o.sentOff || wallSet.has(o.id)) continue;
+      const dx = o.x - sx; const dz = o.z - sz; const d = Math.hypot(dx, dz) || 1;
+      const minDist = dGoal <= 34 ? 9.15 : 4.2;
+      if (d < minDist) {
+        const push = minDist - d;
+        o.x = clamp(o.x + (dx / d) * push, -halfW + 1, halfW - 1);
+        o.z = clamp(o.z + (dz / d) * push, -halfL + 1, halfL - 1);
+      }
+    }
+    for (const tm of t.outfield) {
+      if (tm === taker || tm.sentOff) continue;
+      const dx = tm.x - sx; const dz = tm.z - sz; const d = Math.hypot(dx, dz) || 1;
+      if (d < 2.6) {
+        const push = 2.6 - d;
+        tm.x = clamp(tm.x + (dx / d) * push, -halfW + 1, halfW - 1);
+        tm.z = clamp(tm.z + (dz / d) * push, -halfL + 1, halfL - 1);
+      }
+    }
+    const userTakes = teamIndex === 0 && (this.userControl === 'team'
+      || (this.userControl === 'pro' && taker === this.proPlayer));
+    this.setPiece = {
+      type: 'freekick', team: teamIndex, takerId: taker.id, spotX: sx, spotZ: sz,
+      wall: wallIds,
+      // The user's free kick waits until the shot is drawn; the AI takes it quickly.
+      until: userTakes ? Infinity : this.time + 2.8,
+    };
+    this.emit({ type: 'freekick', team: teamIndex, takerId: taker.id, wall: wallIds.length });
   },
 
   _pickPenaltyTaker(attTeam) {
@@ -1096,6 +1361,8 @@ export default {
     const oppGoalZ = dir * FIELD.halfL;
     const spotZ = oppGoalZ - dir * 7.2;
     const taker = this._pickPenaltyTaker(attTeam);
+    this.setPiece = null;
+    this.clearWallFlags();
     this.placeBall(0, spotZ);
     // Push every other outfield player outside the penalty box.
     let slot = 0;
@@ -1122,8 +1389,202 @@ export default {
     this.giveBall(taker, 'penalty');
     taker.controlUntil = this.time + 0.5;
     taker.decisionTimer = 0.3;
-    this.setPiece = { type: 'penalty', team: attTeam, takerId: taker.id, until: this.time + 9, takeAt: this.time + 0.95, spotX: 0, spotZ };
+    const userTakes = attTeam === 0 && (this.userControl === 'team'
+      || (this.userControl === 'pro' && taker === this.proPlayer));
+    this.setPiece = {
+      type: 'penalty', team: attTeam, takerId: taker.id,
+      // The user's penalty waits for the drawn shot; the AI takes it after its wait.
+      until: userTakes ? Infinity : this.time + 9, takeAt: this.time + 0.95,
+      spotX: 0, spotZ, wall: [],
+    };
     this.emit({ type: 'penalty', team: attTeam, takerId: taker.id, takerName: taker.name });
+  },
+
+  // -----------------------------------------------------------------------
+  // Drawn free kicks and penalties (user aim line)
+  // -----------------------------------------------------------------------
+
+  /** True when the user takes a pending free kick or penalty for team 0. */
+  isUserSetPiece() {
+    const sp = this.setPiece;
+    if (!sp || (sp.type !== 'penalty' && sp.type !== 'freekick')) return false;
+    if (sp.team !== 0 || this.phase !== 'play') return false;
+    if (this.time > sp.until) return false;
+    const taker = this.playersById[sp.takerId];
+    if (!taker || taker.sentOff || taker.isGK) return false;
+    if (this.userControl === 'team') return true;
+    if (this.userControl === 'pro') return taker === this.proPlayer;
+    return false;
+  },
+
+  /** What the UI needs to draw the free kick / penalty aiming prompt and line. */
+  getSetPieceInfo() {
+    if (!this.isUserSetPiece()) return null;
+    const sp = this.setPiece;
+    const taker = this.playersById[sp.takerId];
+    const wall = (sp.wall ?? []).map((id) => {
+      const p = this.playersById[id];
+      if (!p || p.sentOff) return null;
+      return { id: p.id, name: p.name, x: p.wallX ?? p.x, z: p.wallZ ?? p.z };
+    }).filter(Boolean);
+    return {
+      type: sp.type,
+      takerId: taker.id,
+      takerName: taker.name,
+      team: 0,
+      spotX: sp.spotX ?? this.ball.x,
+      spotZ: sp.spotZ ?? this.ball.z,
+      goalZ: FIELD.halfL,
+      freeKick: freeKickAttr(taker),
+      hasWall: wall.length > 0,
+      wall,
+      until: sp.until,
+      takeAt: sp.takeAt,
+    };
+  },
+
+  /** Drop every defensive-wall marker (after the kick, on a foul, or at kickoff). */
+  clearWallFlags() {
+    for (const p of this.players ?? []) {
+      p.inWall = false;
+      p.wallX = 0;
+      p.wallZ = 0;
+    }
+  },
+
+  /** Wall positions at the moment of the kick (null when there is no wall). */
+  _snapshotWall(sp) {
+    const wall = (sp?.wall ?? []).map((id) => this.playersById[id])
+      .filter((w) => w && w.inWall && !w.sentOff)
+      .map((w) => ({ id: w.id, x: w.wallX ?? w.x, z: w.wallZ ?? w.z }));
+    return wall.length ? wall : null;
+  },
+
+  _setPieceAim(aim = {}) {
+    const num = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
+    return {
+      targetX: clamp(num(aim?.targetX, 0), -(FIELD.goalHalfW + 1.8), FIELD.goalHalfW + 1.8),
+      targetY: clamp(num(aim?.targetY, 1.0), 0.5, 4.5),
+      bend: clamp(num(aim?.bend, 0), -10, 10),
+      power: clamp(num(aim?.power, 0.8), 0.4, 1),
+    };
+  },
+
+  _setPieceSkill(p, type) {
+    return type === 'penalty' ? (p.attrs.shooting ?? 60) : freeKickAttr(p);
+  },
+
+  _setPieceTraitCtx(p, type, power) {
+    const dGoal = Math.hypot(0 - p.x, FIELD.halfL - p.z);
+    return {
+      shotType: 'normal', setPiece: true, dGoal, charge: power,
+      pressure: this.pressureCount(p.teamIndex, p.x, p.z, 2.4),
+      sinceReceive: this.time - (p.receivedAt ?? -10),
+    };
+  },
+
+  _setPieceSpeed(p, type, power, ctx) {
+    const skill = this._setPieceSkill(p, type);
+    const base = type === 'penalty' ? 22.5 + skill * 0.025 : 21.5 + skill * 0.045;
+    return clamp((base + (power - 0.8) * 4) * shotSpeedMul(p, ctx), 20, 30);
+  },
+
+  /** Ideal trajectory for the drawn aim line (no random accuracy error). */
+  previewUserSetPiece(aim = {}) {
+    if (!this.isUserSetPiece()) return null;
+    const sp = this.setPiece;
+    const p = this.playersById[sp.takerId];
+    if (!p) return null;
+    const a = this._setPieceAim(aim);
+    const bend = sp.type === 'penalty' ? 0 : a.bend;
+    const ctx = this._setPieceTraitCtx(p, sp.type, a.power);
+    const speed = this._setPieceSpeed(p, sp.type, a.power, ctx);
+    const launch = solveSetPieceLaunch({
+      ballX: this.ball.x, ballY: FIELD.ballR, ballZ: this.ball.z,
+      goalZ: FIELD.halfL, targetX: a.targetX, targetY: a.targetY, bend, speed,
+    });
+    const wallPts = (sp.wall ?? []).map((id) => this.playersById[id])
+      .filter((w) => w && w.inWall && !w.sentOff)
+      .map((w) => ({ x: w.wallX ?? w.x, z: w.wallZ ?? w.z }));
+    return simulateSetPiecePath(this.ball.x, FIELD.ballR, this.ball.z, FIELD.halfL, launch, wallPts);
+  },
+
+  /** Strike the drawn free kick or penalty: accuracy error, then a real shot. */
+  strikeUserSetPiece(aim = {}) {
+    if (!this.isUserSetPiece()) return false;
+    const sp = this.setPiece;
+    const p = this.playersById[sp.takerId];
+    if (!p || p.sentOff || this.ball.owner !== p) return false;
+    const type = sp.type;
+    const a = this._setPieceAim(aim);
+    const ctx = this._setPieceTraitCtx(p, type, a.power);
+    const skill = this._setPieceSkill(p, type);
+    const accuracy = clamp((skill - 30) / 65, 0, 1);
+    const sigma = (type === 'penalty' ? 0.55 : 0.95) * (1 - accuracy) * shotErrorMul(p, ctx);
+    const sigmaY = sigma * 0.7;
+    const rng = this.rng;
+    const tx = clamp(a.targetX + (rng() * 2 - 1) * sigma,
+      -(FIELD.goalHalfW + 1.8), FIELD.goalHalfW + 1.8);
+    const ty = clamp(a.targetY + (rng() * 2 - 1) * sigmaY, 0.5, 4.5);
+    const bendBase = type === 'penalty' ? 0 : a.bend;
+    const bend = clamp(bendBase + (type === 'penalty' ? 0 : (rng() * 2 - 1) * (1 - accuracy) * 1.2), -10, 10);
+    const speed = this._setPieceSpeed(p, type, a.power, ctx);
+    const b = this.ball;
+    const bx = b.x; const bz = b.z;
+    const goalZ = FIELD.halfL;
+    const launch = solveSetPieceLaunch({
+      ballX: bx, ballY: FIELD.ballR, ballZ: bz,
+      goalZ, targetX: tx, targetY: ty, bend, speed,
+    });
+    const dGoal = Math.hypot(tx - bx, goalZ - bz) || 1;
+
+    p.stats.shots++;
+    p.team.stats.shots++;
+    p.kickTimer = 0.3;
+    const hl = Math.hypot(launch.vx, launch.vz) || 1;
+    p.dirX = launch.vx / hl;
+    p.dirZ = launch.vz / hl;
+    p.controlUntil = 0;
+
+    b.owner = null;
+    b.inPass = false;
+    b.passTeam = null;
+    b.passTargetId = null;
+    b.passFromId = null;
+    b.passKind = null;
+    b.assistCandidate = null;
+    b.isShot = true;
+    b.shotBy = p.id;
+    b.shotTeam = p.teamIndex;
+    b.shotSeq = (b.shotSeq ?? 0) + 1;
+    b.shotRange = dGoal;
+    b.shotType = 'normal';
+    b.lastSavedSeq = null;
+    b.curve = launch.curve;
+    b.vx = launch.vx;
+    b.vz = launch.vz;
+    b.vy = launch.vy;
+    b.y = FIELD.ballR + 0.04;
+    b.setPieceType = type;
+    b.setPieceBy = p.id;
+    // Snapshot the wall so the kick is blocked even after the wall breaks.
+    b.setPieceWall = this._snapshotWall(sp);
+    b.pickupLockId = p.id;
+    b.pickupLockUntil = this.time + 0.5;
+    b.lastTouchTeam = p.teamIndex;
+    b.lastTouchId = p.id;
+
+    this.setPiece = null;
+    this.penalty = null;
+    this.clearWallFlags();
+    this.teamInPossession = p.teamIndex;
+    this.userCharge = 0;
+    this.userShootArmed = false;
+    this.emit({
+      type: 'shot', playerId: p.id, team: p.teamIndex, user: true, timed: false,
+      shotType: 'normal', setPiece: type,
+    });
+    return true;
   },
 
   stealBall(p, from, kind) {
@@ -1143,6 +1604,8 @@ export default {
     b.shotBy = null;
     b.shotTeam = null;
     b.assistCandidate = null;
+    b.setPieceType = null;
+    b.setPieceBy = null;
     this.giveBall(p, 'steal');
     p.controlUntil = this.time + 0.5;
     this.recalcRating(p);
@@ -1165,6 +1628,9 @@ export default {
     b.shotTeam = null;
     b.assistCandidate = null;
     b.pickupLockId = null;
+    b.setPieceType = null;
+    b.setPieceBy = null;
+    b.setPieceWall = null;
     b.lastTouchTeam = p.teamIndex;
     b.lastTouchId = p.id;
 
@@ -1178,7 +1644,7 @@ export default {
     this.userCharge = 0;
 
     if (prevTeam !== null && prevTeam !== p.teamIndex) {
-      if (this.setPiece && this.setPiece.team !== p.teamIndex) this.setPiece = null;
+      if (this.setPiece && this.setPiece.team !== p.teamIndex) { this.setPiece = null; this.clearWallFlags(); }
       if (p.team.style.id === 'counter' && (b.z * p.attackDir) < 8) p.team.counterTimer = 2.8;
       for (const q of this.teams[prevTeam].outfield) {
         q.tackleCooldown = Math.max(q.tackleCooldown, 0.22);

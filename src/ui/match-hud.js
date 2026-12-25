@@ -31,6 +31,7 @@ function keysHint(m) {
         <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Shift</kbd> sprint · <kbd>Esc</kbd> pause</div>
         <div><kbd>Space</kbd> lunge tackle / pass / call · <kbd>V</kbd> through · tap <kbd>F</kbd> slide</div>
         <div>Hold <kbd>F</kbd> to shoot when you get forward · in the air from a corner, <kbd>F</kbd> heads or volleys</div>
+        <div>Free kick / penalty: drag on the pitch to aim, release to shoot</div>
         <div>Win tackles to raise your rating · stay in your spot and keep them out</div>`;
   }
   const pro = m?.mode === 'career' || m?.mode === 'national' || m?.userControl === 'pro';
@@ -41,7 +42,8 @@ function keysHint(m) {
         <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Shift</kbd> sprint · <kbd>Esc</kbd> pause</div>
         <div><kbd>Space</kbd> pass / tackle${pro ? ' / call' : ' · <kbd>Q</kbd> switch'} · <kbd>V</kbd> through</div>
         <div>Hold shoot, release in green = timed finish</div>
-        <div class="keys-shots">${shots}<span>tap <kbd>F</kbd> slide</span></div>`;
+        <div class="keys-shots">${shots}<span>tap <kbd>F</kbd> slide</span></div>
+        <div>Free kick / penalty: drag on the pitch to aim, release to shoot</div>`;
 }
 
 function touchShotButtons() {
@@ -74,6 +76,7 @@ export function mountHud(app) {
     <div class="hud-commentary" id="hud-commentary" aria-live="polite"></div>
     <div class="hud-banner" id="hud-banner"></div>
     <div class="hud-toast" id="hud-toast" aria-live="polite"></div>
+    <div class="hud-setpiece" id="hud-setpiece" aria-live="polite"></div>
 
     <div class="hud-replay" id="hud-replay" aria-live="polite">
       <span class="hr-tag"><i></i>REPLAY</span>
@@ -124,6 +127,7 @@ export function mountHud(app) {
     player: $('hud-player'), pnum: $('hud-pnum'), pname: $('hud-pname'), prole: $('hud-prole'),
     prating: $('hud-prating'), pratingDelta: $('hud-prating-delta'), stamina: $('hud-stamina'), ptags: $('hud-ptags'),
     charge: $('hud-charge'), chargeFill: $('hud-charge-fill'), chargeLabel: $('hud-charge-label'), sound: $('hud-sound'),
+    setpiece: $('hud-setpiece'),
     mini: $('hud-mini'), keys: $('hud-keys'), touch: $('hud-touch'), stick: $('touch-stick'), knob: $('touch-knob'),
   };
   app.hudRefs = refs;
@@ -343,6 +347,43 @@ export function updateHud(app, dt) {
     if (refs.ptags && refs.ptags.dataset.h !== html) { refs.ptags.innerHTML = html; refs.ptags.dataset.h = html; }
   }
 
+  // Set-piece aim prompt: shown while the user takes a penalty or free kick.
+  const spInfo = eng.isUserSetPiece?.() ? eng.getSetPieceInfo?.() : null;
+  hudRoot?.classList.toggle('setpiece', !!spInfo);
+  if (refs.setpiece) {
+    if (spInfo) {
+      const aiming = !!app.aim?.active;
+      const wallBlocked = aiming && !!app.aim?.wallHit;
+      let key;
+      let html;
+      if (spInfo.type === 'penalty') {
+        key = 'penalty';
+        html = `<span class="sp-kicker">PENALTY</span><b class="sp-title">${esc(spInfo.takerName || 'You')} to take</b><span class="sp-line">Drag from the ball to where you want it to go. Release to shoot.</span>`;
+      } else {
+        const line = spInfo.hasWall
+          ? 'Draw your line around the wall to where you want it to go. Release to shoot.'
+          : 'Draw a line to where you want the ball to go. Release to shoot.';
+        key = `fk|${spInfo.hasWall ? 1 : 0}|${Math.round(spInfo.freeKick ?? 0)}`;
+        html = `<span class="sp-kicker">FREE KICK</span><b class="sp-title">${esc(spInfo.takerName || 'You')} to take</b><span class="sp-line">${line}</span><span class="sp-meta">Free kick accuracy ${Math.round(spInfo.freeKick ?? 0)}</span>`;
+      }
+      if (aiming) {
+        key += wallBlocked ? '|blocked' : '|aim';
+        html += `<span class="sp-live ${wallBlocked ? 'warn' : ''}">${wallBlocked ? 'The wall is in the way — curve your line around it.' : 'Release to shoot.'}</span>`;
+      }
+      if (refs.setpiece.dataset.h !== key) {
+        refs.setpiece.innerHTML = html;
+        refs.setpiece.dataset.h = key;
+      }
+      refs.setpiece.classList.add('show');
+    } else {
+      refs.setpiece.classList.remove('show');
+      if (refs.setpiece.dataset.h !== '') {
+        refs.setpiece.innerHTML = '';
+        refs.setpiece.dataset.h = '';
+      }
+    }
+  }
+
   // Shot charge bar with the green timed-finish window.
   const charge = eng.userCharge || 0;
   if (refs.charge) {
@@ -509,9 +550,17 @@ export function showBanner(app, text, tone = 'goal', ms = 1700, sub = '') {
 
 /** TV-style goal card: big GOAL / CONCEDED word, scorer, assist, minute and score. */
 export function showGoalCard(app, info, ms = 3600) {
-  const { isUser, minute, scorerName, assistName, ownGoal, teamCode, scoreText, userS, oppS } = info;
+  const { isUser, minute, scorerName, assistName, ownGoal, teamCode, scoreText, userS, oppS, setPiece = null } = info;
   const tone = isUser ? 'goal' : 'concede';
-  const sub = assistName ? `Assist · ${esc(assistName)}` : ownGoal ? 'Own goal' : `${esc(teamCode)} goal`;
+  const sub = assistName
+    ? `Assist · ${esc(assistName)}`
+    : ownGoal
+      ? 'Own goal'
+      : setPiece === 'penalty'
+        ? 'Penalty'
+        : setPiece === 'freekick'
+          ? 'Free kick'
+          : `${esc(teamCode)} goal`;
   const kicker = `${esc(String(minute))}' · ${esc(teamCode)}`;
   const html = `<div class="gc-wrap">
       <div class="gc-word">${isUser ? 'GOAL!' : 'CONCEDED'}</div>
@@ -671,6 +720,7 @@ export function pauseModalBody(app) {
         <div><kbd>THRU</kbd> <span>Through ball into space</span></div>
         ${touchShots}
         <div><kbd>SLIDE</kbd> <span>Slide tackle</span></div>
+        <div><kbd>DRAG</kbd> <span>Free kick / penalty: draw a line to aim, curve around the wall</span></div>
         <div><kbd>TAP</kbd> <span>Skip a goal replay</span></div>
         ${m.userControl === 'pro' ? '' : '<div><kbd>SWITCH</kbd> <span>Change player</span></div>'}
       </div>`
@@ -681,6 +731,7 @@ export function pauseModalBody(app) {
         <div><kbd>V</kbd> / <kbd>Shift</kbd>+<kbd>Space</kbd> <span>Through ball</span></div>
         ${keyShots}
         <div><kbd>F</kbd> tap <span>Slide tackle</span></div>
+        <div><kbd>Drag</kbd> <span>Free kick / penalty: draw a line to aim, curve around the wall</span></div>
         <div><kbd>Space</kbd> / tap <span>Skip a goal replay</span></div>
         ${m.userControl === 'pro' ? '' : '<div><kbd>Q</kbd> <span>Switch player</span></div>'}
         <div><kbd>Esc</kbd> / <kbd>P</kbd> <span>Pause</span></div>

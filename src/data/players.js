@@ -6,6 +6,8 @@
 import { CLUBS, CLUB_IDS, CLUB_LIST } from './clubs.js';
 
 export const GK_ATTRIBUTE_KEYS = ['gkDiving', 'gkHandling', 'gkReflexes', 'gkKicking', 'gkPositioning'];
+// Midfielder set-piece attribute: how well a player places and bends free kicks.
+export const FREEKICK_ATTRIBUTE_KEYS = ['freeKick'];
 
 const ROLE_WEIGHTS = {
   // Goalkeeper overall is driven mostly by the five goalkeeper attributes.
@@ -14,7 +16,7 @@ const ROLE_WEIGHTS = {
     defending: 0.17, passing: 0.11, physical: 0.08, pace: 0.06, shooting: 0.04, dribbling: 0.05,
   },
   DEF: { defending: 0.4, physical: 0.2, pace: 0.15, passing: 0.1, dribbling: 0.08, shooting: 0.07 },
-  MID: { passing: 0.3, dribbling: 0.2, defending: 0.15, shooting: 0.15, physical: 0.1, pace: 0.1 },
+  MID: { passing: 0.26, freeKick: 0.07, dribbling: 0.2, defending: 0.15, shooting: 0.12, physical: 0.1, pace: 0.1 },
   FWD: { shooting: 0.35, pace: 0.2, dribbling: 0.2, physical: 0.12, passing: 0.08, defending: 0.05 },
 };
 
@@ -22,9 +24,9 @@ export function computeOvr(attrs, role) {
   const weights = ROLE_WEIGHTS[role] ?? ROLE_WEIGHTS.MID;
   const src = attrs ?? {};
   // National and World Cup squads store only the six base attributes.
-  const a = role === 'GK' && GK_ATTRIBUTE_KEYS.some((k) => typeof src[k] !== 'number')
-    ? { ...src, ...deriveGkAttrs(src) }
-    : src;
+  let a = src;
+  if (role === 'GK' && GK_ATTRIBUTE_KEYS.some((k) => typeof src[k] !== 'number')) a = { ...a, ...deriveGkAttrs(a) };
+  if (role === 'MID' && typeof a.freeKick !== 'number') a = { ...a, freeKick: deriveFreeKick(a) };
   let total = 0;
   for (const key of Object.keys(weights)) total += (a[key] ?? 50) * weights[key];
   return Math.round(total);
@@ -49,6 +51,13 @@ export function deriveGkAttrs(attrs = {}) {
   };
 }
 
+/** Derive free kick accuracy from passing and shooting when a player has no stored value. */
+export function deriveFreeKick(attrs = {}) {
+  const pass = attrs.passing ?? 50;
+  const shot = attrs.shooting ?? 50;
+  return Math.round(clamp(pass * 0.55 + shot * 0.45, 25, 99));
+}
+
 // p(clubId, slug, name, number, role, pos, age, nation, height, foot, trait,
 //   [pace, shooting, passing, dribbling, defending, physical], backstory)
 function p(clubId, slug, name, number, role, pos, age, nation, height, foot, trait, attrs, backstory) {
@@ -58,7 +67,7 @@ function p(clubId, slug, name, number, role, pos, age, nation, height, foot, tra
   };
   return {
     id: `${clubId}-${slug}`, clubId, name, number, role, pos, age, nation, height, foot, trait,
-    attrs: { ...base, ...deriveGkAttrs(base) },
+    attrs: { ...base, ...deriveGkAttrs(base), freeKick: deriveFreeKick(base) },
     backstory,
   };
 }
@@ -418,8 +427,9 @@ export const ATTRIBUTE_LABELS = {
   gkReflexes: 'Reflexes',
   gkKicking: 'Kicking',
   gkPositioning: 'Positioning',
+  freeKick: 'Free kick accuracy',
 };
 
 export const ATTRIBUTE_KEYS = ['pace', 'shooting', 'passing', 'dribbling', 'defending', 'physical'];
 
-export const ALL_ATTRIBUTE_KEYS = [...ATTRIBUTE_KEYS, ...GK_ATTRIBUTE_KEYS];
+export const ALL_ATTRIBUTE_KEYS = [...ATTRIBUTE_KEYS, ...GK_ATTRIBUTE_KEYS, ...FREEKICK_ATTRIBUTE_KEYS];

@@ -6,7 +6,7 @@ import {
 import { PLAYSTYLES, STYLE_ORDER, styleEdge } from '../data/playstyles.js';
 import { POSITIONS, POSITION_ORDER, ORIGINS, ORIGIN_ORDER, targetLabel } from '../data/origins.js';
 import {
-  ATTRIBUTE_KEYS, GK_ATTRIBUTE_KEYS, ATTRIBUTE_LABELS, getPlayerById,
+  ATTRIBUTE_KEYS, GK_ATTRIBUTE_KEYS, ATTRIBUTE_LABELS, getPlayerById, deriveFreeKick,
 } from '../data/players.js';
 import {
   NATIONS, CONTINENT_ORDER, nationsByContinent, getNationContinent,
@@ -14,7 +14,7 @@ import {
 import {
   CAREER_ROUNDS, CAREER_FAME_MAX, BALLON_DOR, ballonDorWatch, getOrigin, getRivalPlayer, getRivalClubId,
   getCareerNextInfo, getCareerTable, getCareerRoundResults, getProMarketValue, getStyleLevel,
-  nextStyleLevel, seasonAvg, careerAvg, rivalSeasonAvg, rivalCareerAvg, STYLE_LEVELS, contributionCount,
+  nextStyleLevel, seasonAvg, careerAvg, rivalSeasonAvg, rivalCareerAvg, STYLE_LEVELS, contributionCount, getCareerTitles,
 } from '../engine/career.js';
 import {
   NATIONAL_MIN_OVR, nationalFinishLabel, nextTournamentInfo, tournamentName,
@@ -69,6 +69,7 @@ export function careerSetupScreen(app) {
     .filter(([, v]) => v !== 0)
     .map(([k, v]) => `${v > 0 ? '+' : ''}${v} ${attrName(k)}`)
     .join(', ');
+  const fkVal = Number.isFinite(pro.attrs.freeKick) ? pro.attrs.freeKick : deriveFreeKick(pro.attrs);
 
   return `<div class="setup career-setup">
     <div class="page-head">
@@ -198,6 +199,7 @@ export function careerSetupScreen(app) {
           </div>
           <div class="attrs">${ATTRIBUTE_KEYS.map((k) => `<div class="attr-row"><span>${ATTRIBUTE_LABELS[k]}</span>${bar(pro.attrs[k], { max: 100, tone: pro.attrs[k] >= 72 ? 'lime' : 'cyan' })}<b>${pro.attrs[k]}</b></div>`).join('')}</div>
           ${pro.role === 'GK' ? `<div class="attr-group"><div class="attr-group-title">Goalkeeper</div><div class="attrs">${GK_ATTRIBUTE_KEYS.map((k) => `<div class="attr-row"><span>${ATTRIBUTE_LABELS[k]}</span>${bar(pro.attrs[k], { max: 100, tone: pro.attrs[k] >= 72 ? 'lime' : 'cyan' })}<b>${pro.attrs[k]}</b></div>`).join('')}</div></div>` : ''}
+          ${pro.role === 'MID' ? `<div class="attr-group"><div class="attr-group-title">Set pieces</div><div class="attrs"><div class="attr-row"><span>${ATTRIBUTE_LABELS.freeKick}</span>${bar(fkVal, { max: 100, tone: fkVal >= 72 ? 'lime' : 'cyan' })}<b>${fkVal}</b></div></div></div>` : ''}
           <div class="pp-nation">
             <div class="kicker">${icon('flag', 12)} National team · ${esc(continent.name)}</div>
             <div class="pp-nation-row">${crest(nation.id, 34)}<div><b>${esc(nation.name)}</b><span>${esc(nation.nickname)} · ${esc(continent.cup)}</span></div></div>
@@ -244,6 +246,7 @@ export function careerHub(app) {
   const tab = CAR_TABS.some((t) => t.id === app.ui.tab) ? app.ui.tab : 'overview';
   const mins = app.save.settings.matchMinutes ?? 4;
   const seasonOver = state.status === 'season-end';
+  const earnedTitles = getCareerTitles(state).filter((t) => t.earned);
 
   const head = `<div class="hub-head panel">
     <div class="hub-id">
@@ -252,7 +255,7 @@ export function careerHub(app) {
       <div class="hub-title">
         <div class="kicker">Player Career · ${esc(origin.title)} · Season ${state.season}${seasonOver ? ' · Season complete' : ` · Round ${state.round} / ${CAREER_ROUNDS}`}</div>
         <h1>${esc(pro.name)} <span class="hub-nick">#${pro.number} · ${esc(club.shortName)}</span></h1>
-        <div class="hub-meta"><span class="meta-chip">${icon('shirt', 12)} ${esc(POSITIONS[pro.position]?.label ?? pro.role)}</span><span class="meta-chip">${icon('star', 12)} ${pro.ovr} OVR · ${pro.potential} POT</span><span class="meta-chip">${icon('flag', 12)} ${esc(nation.shortName)}</span>${(state.ballonDors ?? 0) > 0 ? `<span class="meta-chip bdor-chip">${icon('trophy', 12)} ${state.ballonDors} Ballon d'Or${state.ballonDors > 1 ? 's' : ''}</span>` : ''}${stylePill(pro.styleId)}</div>
+        <div class="hub-meta"><span class="meta-chip">${icon('shirt', 12)} ${esc(POSITIONS[pro.position]?.label ?? pro.role)}</span><span class="meta-chip">${icon('star', 12)} ${pro.ovr} OVR · ${pro.potential} POT</span><span class="meta-chip">${icon('flag', 12)} ${esc(nation.shortName)}</span>${(state.ballonDors ?? 0) > 0 ? `<span class="meta-chip bdor-chip">${icon('trophy', 12)} ${state.ballonDors} Ballon d'Or${state.ballonDors > 1 ? 's' : ''}</span>` : ''}${earnedTitles.map((t) => `<span class="meta-chip title-chip">${icon('trophy', 12)} ${esc(t.name)}</span>`).join('')}${stylePill(pro.styleId)}</div>
       </div>
     </div>
     <div class="hub-actions">
@@ -461,6 +464,7 @@ function carDevelopment(app, state) {
   const nextLv = nextStyleLevel(dev.styleXP);
   const atPotential = pro.ovr >= pro.potential;
   const pct = nextLv ? ((dev.styleXP - styleLv.minXP) / Math.max(1, nextLv.minXP - styleLv.minXP)) * 100 : 100;
+  const titles = getCareerTitles(state);
   const attrUpgradeRow = (k) => {
     const val = pro.attrs[k];
     const can = dev.skillPoints > 0 && val < 99 && !atPotential;
@@ -476,7 +480,7 @@ function carDevelopment(app, state) {
     <div class="col-main">
       <section class="panel">
         <div class="panel-head"><h2>${icon('bolt', 18)} Attributes</h2><span class="panel-hint">${dev.skillPoints} attribute point${dev.skillPoints === 1 ? '' : 's'} · ${pro.ovr} OVR / ${pro.potential} POT</span></div>
-        <p class="dev-lead">Spend attribute points to raise attributes. A point raises overall only when it lands in a position's key attributes.${pro.role === 'GK' ? ' Goalkeeper attributes drive your keeper in Goalkeeper mode and Goalkeeper career.' : ''}${atPotential ? ' You have hit your current potential — strong performances can raise it.' : ''}</p>
+        <p class="dev-lead">Spend attribute points to raise attributes. A point raises overall only when it lands in a position's key attributes.${pro.role === 'GK' ? ' Goalkeeper attributes drive your keeper in Goalkeeper mode and Goalkeeper career.' : ''}${pro.role === 'MID' ? ' Free kick accuracy places your free kicks.' : ''}${atPotential ? ' You have hit your current potential — strong performances can raise it.' : ''}</p>
         <div class="attr-group">
           <div class="attr-group-title">Outfield</div>
           <div class="attr-upgrade-list">
@@ -487,6 +491,12 @@ function carDevelopment(app, state) {
           <div class="attr-group-title">Goalkeeper</div>
           <div class="attr-upgrade-list">
             ${GK_ATTRIBUTE_KEYS.map((k) => attrUpgradeRow(k)).join('')}
+          </div>
+        </div>` : ''}
+        ${pro.role === 'MID' ? `<div class="attr-group">
+          <div class="attr-group-title">Set pieces</div>
+          <div class="attr-upgrade-list">
+            ${attrUpgradeRow('freeKick')}
           </div>
         </div>` : ''}
         <div class="record-row">
@@ -528,6 +538,15 @@ function carDevelopment(app, state) {
           <p>Every match gives 1 AP, plus bonus AP for wins, goals, 7.5+ ratings and Man of the Match. Meeting your season target adds +3 AP.</p>
         </div>
         <button class="btn btn-ghost btn-block" data-action="car-tab" data-tab="story">${icon('book', 15)} Read your backstory</button>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2>${icon('trophy', 18)} Titles</h2><span class="panel-hint">Career milestones</span></div>
+        <div class="title-list">
+          ${titles.map((t) => `<div class="title-row ${t.earned ? 'earned' : ''}">
+            <div class="title-info"><b>${esc(t.name)}</b><small>${esc(t.desc)}</small></div>
+            <span class="title-state">${t.earned ? `${icon('check', 12)} Earned` : `${t.count} / ${t.target} ${esc(t.unit)}`}</span>
+          </div>`).join('')}
+        </div>
       </section>
       <section class="panel">
         <div class="panel-head"><h2>${icon('info', 18)} Season record</h2></div>

@@ -18,6 +18,7 @@ import { normalizeLook } from '../data/look.js';
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
 const CONFETTI_COUNT = 175;
+const AIM_MAX_POINTS = 96;
 const CONFETTI_FALLBACK = ['#D7FF3F', '#FFFFFF', '#FFC24A', '#68D8FF', '#FF6A4A'];
 
 function isCoarse() {
@@ -76,6 +77,8 @@ function kitFor(club, isGK) {
 export class MatchView {
   constructor(canvas) {
     this.canvas = canvas;
+    // Aim drags on the pitch must not scroll or zoom the page on touch screens.
+    canvas.style.touchAction = 'none';
     this.coarse = isCoarse();
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     // A little extra crispness on desktop; phones stay lighter to hold frame rate.
@@ -206,6 +209,84 @@ export class MatchView {
   }
 
   // -------------------------------------------------------------------------
+  // Set-piece aiming: pointer rays + the drawn flight line
+  // -------------------------------------------------------------------------
+
+  /** Camera ray through a pointer position (null when the canvas has no size). */
+  _pointerRay(clientX, clientY) {
+    const r = this.canvas.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    const ndcX = ((clientX - r.left) / r.width) * 2 - 1;
+    const ndcY = -((clientY - r.top) / r.height) * 2 + 1;
+    this.camera.updateMatrixWorld();
+    const origin = this.camera.position.clone();
+    const dir = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(this.camera).sub(origin).normalize();
+    if (!Number.isFinite(dir.x) || !Number.isFinite(dir.y) || !Number.isFinite(dir.z)) return null;
+    return { origin, dir };
+  }
+
+  /** Where the pointer ray meets the vertical goal plane z = goalZ. */
+  pointerToGoalPlane(clientX, clientY, goalZ) {
+    const ray = this._pointerRay(clientX, clientY);
+    if (!ray || Math.abs(ray.dir.z) < 1e-4) return null;
+    const t = (goalZ - ray.origin.z) / ray.dir.z;
+    if (!Number.isFinite(t) || t <= 0.1) return null;
+    const x = ray.origin.x + ray.dir.x * t;
+    const y = ray.origin.y + ray.dir.y * t;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    if (Math.abs(x) > 12 || y < -1 || y > 8) return null;
+    return { x, y };
+  }
+
+  /** Where the pointer ray meets the pitch (y = 0). */
+  pointerToGround(clientX, clientY) {
+    const ray = this._pointerRay(clientX, clientY);
+    if (!ray || Math.abs(ray.dir.y) < 1e-4) return null;
+    const t = -ray.origin.y / ray.dir.y;
+    if (!Number.isFinite(t) || t <= 0.1) return null;
+    const x = ray.origin.x + ray.dir.x * t;
+    const z = ray.origin.z + ray.dir.z * t;
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+    return { x, z };
+  }
+
+  /** Draw the predicted set-piece flight path. wallHit turns the guide coral. */
+  setAimLine(points, { wallHit = false } = {}) {
+    const line = this.aimLine;
+    const marker = this.aimMarker;
+    if (!line || !marker || !Array.isArray(points) || points.length < 2) {
+      this.clearAimLine();
+      return;
+    }
+    const pos = line.geometry.getAttribute('position');
+    const n = Math.min(points.length, pos.count);
+    for (let i = 0; i < n; i++) {
+      const pt = points[i];
+      pos.setXYZ(i, pt.x ?? 0, Math.max(0.04, pt.y ?? 0.11), pt.z ?? 0);
+    }
+    pos.needsUpdate = true;
+    line.geometry.setDrawRange(0, n);
+    line.geometry.computeBoundingSphere?.();
+    const color = wallHit ? '#FF6A4A' : '#D7FF3F';
+    line.material.color.set(color);
+    line.visible = true;
+    const last = points[n - 1];
+    const gz = last.z ?? 0;
+    marker.position.set(last.x ?? 0, Math.max(0.1, last.y ?? 0.2), gz - Math.sign(gz || 1) * 0.08);
+    marker.material.color.set(color);
+    marker.visible = true;
+  }
+
+  /** Hide the aim guide and target ring. */
+  clearAimLine() {
+    if (this.aimLine) {
+      this.aimLine.visible = false;
+      this.aimLine.geometry?.setDrawRange?.(0, 0);
+    }
+    if (this.aimMarker) this.aimMarker.visible = false;
+  }
+
+  // -------------------------------------------------------------------------
   // Stadium lifecycle
   // -------------------------------------------------------------------------
 
@@ -252,6 +333,12 @@ export class MatchView {
     this.ballMesh = null;
     this.ballShadow = null;
     this.activeRing = null;
+    this.aimLine?.geometry?.dispose?.();
+    this.aimLine?.material?.dispose?.();
+    this.aimMarker?.geometry?.dispose?.();
+    this.aimMarker?.material?.dispose?.();
+    this.aimLine = null;
+    this.aimMarker = null;
   }
 
   startMatch(engine) {
@@ -309,6 +396,25 @@ export class MatchView {
     this.activeRing.position.y = 0.04;
     this.activeRing.visible = false;
     group.add(this.activeRing);
+
+    // Set-piece aim guide: a bright flight-path line plus a ring on the goal plane.
+    const aimGeo = new THREE.BufferGeometry();
+    aimGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(AIM_MAX_POINTS * 3), 3));
+    aimGeo.setDrawRange(0, 0);
+    const aimMat = new THREE.LineBasicMaterial({ color: '#D7FF3F', transparent: true, opacity: 0.96, depthTest: false });
+    this.aimLine = new THREE.Line(aimGeo, aimMat);
+    this.aimLine.frustumCulled = false;
+    this.aimLine.renderOrder = 20;
+    this.aimLine.visible = false;
+    group.add(this.aimLine);
+    const aimRingGeo = new THREE.RingGeometry(0.26, 0.42, 24);
+    const aimRingMat = new THREE.MeshBasicMaterial({
+      color: '#D7FF3F', transparent: true, opacity: 0.92, depthWrite: false, side: THREE.DoubleSide, depthTest: false,
+    });
+    this.aimMarker = new THREE.Mesh(aimRingGeo, aimRingMat);
+    this.aimMarker.renderOrder = 21;
+    this.aimMarker.visible = false;
+    group.add(this.aimMarker);
 
     // Confetti for goal celebrations (one instanced mesh reused every goal).
     this.teamColors = engine.teams.map((tm, i) => {
