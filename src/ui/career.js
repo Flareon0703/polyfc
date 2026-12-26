@@ -45,7 +45,8 @@ export function careerDraftInfo(app) {
   const pos = POSITIONS[d.position] ?? POSITIONS.ST;
   const styleId = PLAYSTYLES[d.styleId] ? d.styleId : origin.recommendedStyle;
   const displayName = (d.name ?? '').trim() || 'Your Pro';
-  const pro = buildProPlayer({ name: displayName, position: d.position, originId: d.originId, styleId });
+  const foot = d.foot === 'left' ? 'left' : 'right';
+  const pro = buildProPlayer({ name: displayName, position: d.position, originId: d.originId, styleId, foot });
   const rival = getPlayerById(origin.rivalPlayerId);
   const club = CLUBS[d.clubId] ?? CLUBS.liverpool;
   const number = pickProNumber(d.clubId, d.position);
@@ -70,6 +71,7 @@ export function careerSetupScreen(app) {
     .map(([k, v]) => `${v > 0 ? '+' : ''}${v} ${attrName(k)}`)
     .join(', ');
   const fkVal = Number.isFinite(pro.attrs.freeKick) ? pro.attrs.freeKick : deriveFreeKick(pro.attrs);
+  const foot = d.foot === 'left' ? 'left' : 'right';
 
   return `<div class="setup career-setup">
     <div class="page-head">
@@ -89,6 +91,12 @@ export function careerSetupScreen(app) {
             <input class="text-input" type="text" maxlength="22" placeholder="Your player name" value="${esc(d.name)}" data-bind="car-name" aria-label="Player name" />
             <button class="btn btn-ghost" data-action="car-random-name">${icon('refresh', 15)} Random name</button>
           </div>
+          <div class="panel-head" style="margin-top:20px"><h2>${icon('bolt', 18)} Dominant foot</h2><span class="panel-hint">Free kicks use this foot to pick the shot type.</span></div>
+          <div class="seg foot-seg" role="group" aria-label="Dominant foot">
+            <button class="seg-btn ${foot !== 'left' ? 'selected' : ''}" data-action="car-draft-foot" data-foot="right">Right foot</button>
+            <button class="seg-btn ${foot === 'left' ? 'selected' : ''}" data-action="car-draft-foot" data-foot="left">Left foot</button>
+          </div>
+          <p class="opt-desc">Right foot: draw left for outside of the foot, right for inside of the foot. Left foot: the other way round. Draw both ways for a knuckleball.</p>
           <div class="panel-head" style="margin-top:20px"><h2>${icon('target', 18)} Position</h2></div>
           <div class="pick-grid five">
             ${POSITION_ORDER.map((id) => {
@@ -188,7 +196,7 @@ export function careerSetupScreen(app) {
             <div class="pp-id">
               <div class="kicker">${esc(origin.title)}</div>
               <h2 data-live="pro-name">${esc((d.name ?? '').trim() || 'Your Pro')}</h2>
-              <p>${esc(POSITIONS[d.position].label)} · ${esc(club.shortName)} · 18 years</p>
+              <p>${esc(POSITIONS[d.position].label)} · ${esc(club.shortName)} · 18 years · ${pro.foot === 'left' ? 'Left' : 'Right'} foot</p>
             </div>
           </div>
           <div class="warn-box" data-live="name-warn" ${nameOk ? 'hidden' : ''}>${icon('info', 15)} Give your player a name (2+ letters) to sign the contract.</div>
@@ -247,6 +255,7 @@ export function careerHub(app) {
   const mins = app.save.settings.matchMinutes ?? 4;
   const seasonOver = state.status === 'season-end';
   const earnedTitles = getCareerTitles(state).filter((t) => t.earned);
+  const footLabel = pro.foot === 'left' ? 'Left foot' : 'Right foot';
 
   const head = `<div class="hub-head panel">
     <div class="hub-id">
@@ -255,7 +264,7 @@ export function careerHub(app) {
       <div class="hub-title">
         <div class="kicker">Player Career · ${esc(origin.title)} · Season ${state.season}${seasonOver ? ' · Season complete' : ` · Round ${state.round} / ${CAREER_ROUNDS}`}</div>
         <h1>${esc(pro.name)} <span class="hub-nick">#${pro.number} · ${esc(club.shortName)}</span></h1>
-        <div class="hub-meta"><span class="meta-chip">${icon('shirt', 12)} ${esc(POSITIONS[pro.position]?.label ?? pro.role)}</span><span class="meta-chip">${icon('star', 12)} ${pro.ovr} OVR · ${pro.potential} POT</span><span class="meta-chip">${icon('flag', 12)} ${esc(nation.shortName)}</span>${(state.ballonDors ?? 0) > 0 ? `<span class="meta-chip bdor-chip">${icon('trophy', 12)} ${state.ballonDors} Ballon d'Or${state.ballonDors > 1 ? 's' : ''}</span>` : ''}${earnedTitles.map((t) => `<span class="meta-chip title-chip">${icon('trophy', 12)} ${esc(t.name)}</span>`).join('')}${stylePill(pro.styleId)}</div>
+        <div class="hub-meta"><span class="meta-chip">${icon('shirt', 12)} ${esc(POSITIONS[pro.position]?.label ?? pro.role)}</span><span class="meta-chip">${icon('star', 12)} ${pro.ovr} OVR · ${pro.potential} POT</span><span class="meta-chip">${icon('flag', 12)} ${esc(nation.shortName)}</span><span class="meta-chip">${icon('bolt', 12)} ${footLabel}</span>${(state.ballonDors ?? 0) > 0 ? `<span class="meta-chip bdor-chip">${icon('trophy', 12)} ${state.ballonDors} Ballon d'Or${state.ballonDors > 1 ? 's' : ''}</span>` : ''}${earnedTitles.map((t) => `<span class="meta-chip title-chip">${icon('trophy', 12)} ${esc(t.name)}</span>`).join('')}${stylePill(pro.styleId)}</div>
       </div>
     </div>
     <div class="hub-actions">
@@ -499,6 +508,14 @@ function carDevelopment(app, state) {
             ${attrUpgradeRow('freeKick')}
           </div>
         </div>` : ''}
+        <div class="attr-group">
+          <div class="attr-group-title">Dominant foot</div>
+          <div class="seg foot-seg" role="group" aria-label="Dominant foot">
+            <button class="seg-btn ${pro.foot !== 'left' ? 'selected' : ''}" data-action="pro-foot" data-foot="right">${icon('bolt', 14)} Right foot</button>
+            <button class="seg-btn ${pro.foot === 'left' ? 'selected' : ''}" data-action="pro-foot" data-foot="left">${icon('bolt', 14)} Left foot</button>
+          </div>
+          <p class="dev-lead">Free kicks: ${pro.foot === 'left' ? 'draw right for outside of the foot, left for inside of the foot' : 'draw left for outside of the foot, right for inside of the foot'}. Draw both ways for a knuckleball; go over the bar and then dip for a knuckleball dip.</p>
+        </div>
         <div class="record-row">
           <div><b>${dev.xp}</b><span>career XP</span></div>
           <div><b>${dev.styleXP}</b><span>style XP</span></div>

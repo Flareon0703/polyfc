@@ -9,7 +9,7 @@ import {
   POSITIONS, ORIGINS, CAREER_DECISIONS,
 } from '../data/origins.js';
 import {
-  ATTRIBUTE_LABELS, getPlayerById, getSquad, computeOvr, clamp as clampAttr,
+  ATTRIBUTE_LABELS, getPlayerById, getSquad, computeOvr, clamp as clampAttr, normalizeFoot,
 } from '../data/players.js';
 import {
   generateFixtures, getClubFixture, getOpponent, recordFixtureResult, computeTable,
@@ -139,8 +139,8 @@ export function rivalCareerAvg(state) {
 // Creation
 // ---------------------------------------------------------------------------
 
-export function createCareerState({ name, position, originId, styleId, clubId, nationId = 'england', seed = 1 }) {
-  const pro = buildProPlayer({ name, position, originId, styleId });
+export function createCareerState({ name, position, originId, styleId, clubId, nationId = 'england', seed = 1, foot = 'right' }) {
+  const pro = buildProPlayer({ name, position, originId, styleId, foot });
   pro.clubId = clubId;
   pro.number = pickProNumber(clubId, position);
   pro.wage = Math.round(Math.pow(pro.ovr, 2) * 1.35 / 100) * 100;
@@ -701,6 +701,17 @@ export function resolveCareerDecision(state, optionIndex) {
   });
   state.pendingDecision = null;
   return { ...option, attrChanges, styleLevelUp: afterLevel.level > beforeLevel ? afterLevel : null };
+}
+
+/** Pick your pro's dominant foot. Free kicks use it to turn a drawn line into a shot type. */
+export function setProFoot(state, foot) {
+  if (!state?.pro) return { ok: false, msg: 'No career player.' };
+  state.pro.foot = normalizeFoot(foot);
+  return { ok: true, msg: `Dominant foot: ${FOOT_LABEL(state.pro.foot)}.` };
+}
+
+function FOOT_LABEL(foot) {
+  return foot === 'left' ? 'Left foot' : 'Right foot';
 }
 
 export function upgradeProAttribute(state, key) {

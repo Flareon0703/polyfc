@@ -433,3 +433,10 @@ export const ATTRIBUTE_LABELS = {
 export const ATTRIBUTE_KEYS = ['pace', 'shooting', 'passing', 'dribbling', 'defending', 'physical'];
 
 export const ALL_ATTRIBUTE_KEYS = [...ATTRIBUTE_KEYS, ...GK_ATTRIBUTE_KEYS, ...FREEKICK_ATTRIBUTE_KEYS];
+
+/** Dominant foot for your character: 'right' or 'left'. Real-player data uses 'Left'/'Right'. */
+export function normalizeFoot(v) {
+  return String(v ?? '').trim().toLowerCase() === 'left' ? 'left' : 'right';
+}
+
+export const FOOT_LABELS = { right: 'Right', left: 'Left' };

@@ -326,6 +326,7 @@ export class MatchView {
     this.matchGroup = null;
     this.match = null;
     this.goalCam = null;
+    this.fkCam = false;
     this.replayId = null;
     this.replayCut = false;
     this.lastGoalRef = null;
@@ -440,6 +441,7 @@ export class MatchView {
 
     this.match = { engine };
     this.goalCam = null;
+    this.fkCam = false;
     this.replayId = null;
     this.replayCut = false;
     this.lastGoalRef = engine.lastGoal ?? null;
@@ -615,6 +617,40 @@ export class MatchView {
     const lens = this.lensFor();
     const danger = clamp((Math.abs(b.z + b.vz * 0.22) - 14) / 15, 0, 1);
 
+    // Your free kick: the camera locks onto the taker. It sits behind him on
+    // the ball-to-goal line, so the taker is centred, the wall is in front of
+    // him and the whole goal is in view for drawing the shot line.
+    const sp = engine.setPiece;
+    if (sp && sp.type === 'freekick' && typeof engine.isUserSetPiece === 'function' && engine.isUserSetPiece()) {
+      const taker = engine.playersById?.[sp.takerId];
+      const dir = engine.teams?.[0]?.attackDir ?? 1;
+      if (taker) {
+        const goalZ = dir * FIELD.halfL;
+        const gx = 0 - b.x;
+        const gz = goalZ - b.z;
+        const dGoal = Math.hypot(gx, gz) || 1;
+        const ux = gx / dGoal;
+        const uz = gz / dGoal;
+        const narrow = clamp((1.1 - (this.camera.aspect || 1.6)) / 0.6, 0, 1);
+        const short = clamp((480 - (this._rh || 900)) / 120, 0, 1);
+        const back = clamp(8.2 + dGoal * 0.06, 8.2, 10.5) + narrow * 1.8 + short * 1.6;
+        const height = 5.0 + narrow * 1.4 + short * 1.2 + clamp((dGoal - 20) * 0.045, 0, 1.1);
+        const tx = taker.x;
+        const tz = taker.z;
+        return {
+          lens,
+          fkCam: true,
+          fov: 48 + narrow * 10 + short * 6,
+          x: clamp(b.x - ux * back, -FIELD.halfW - 7, FIELD.halfW + 7),
+          y: height,
+          z: clamp(b.z - uz * back, -FIELD.halfL + 1, FIELD.halfL + 2),
+          lookX: tx + ux * 1.4,
+          lookY: 1.15,
+          lookZ: tz + uz * 1.4,
+        };
+      }
+    }
+
     if (engine.userControl === 'gk') {
       // Goalkeeper mode: a player-focused camera behind your own goal. It stays
       // close to your keeper, keeps the goalmouth and the ball in view, and
@@ -712,12 +748,14 @@ export class MatchView {
     this.powerZoomK += (wantPowerZoom - this.powerZoomK) * (1 - Math.exp(-dt * (wantPowerZoom ? 12 : 6)));
     const fov = clamp(t.fov - this.powerZoomK * 3.6, 22, 80);
     // Snappier lens while the power zoom is active so it lands inside a short charge.
-    this.camera.fov += (fov - this.camera.fov) * (1 - Math.exp(-dt * (3.2 + this.powerZoomK * 7)));
+    const fovRate = t.fkCam ? 11 : 3.2 + this.powerZoomK * 7;
+    this.camera.fov += (fov - this.camera.fov) * (1 - Math.exp(-dt * fovRate));
     this.camera.updateProjectionMatrix();
 
-    // Steady pan: exponential smoothing so the frame glides.
-    const kz = 1 - Math.exp(-dt * lens.panRate);
-    const kx = 1 - Math.exp(-dt * (lens.latRate ?? 3.6));
+    // Steady pan: exponential smoothing so the frame glides. The free kick
+    // camera tracks the taker tightly so it stays locked on him.
+    const kz = 1 - Math.exp(-dt * (t.fkCam ? 16 : lens.panRate));
+    const kx = 1 - Math.exp(-dt * (t.fkCam ? 16 : (lens.latRate ?? 3.6)));
     this.camPos.x += (t.x - this.camPos.x) * kx;
     this.camPos.y += (t.y - this.camPos.y) * kx;
     this.camPos.z += (t.z - this.camPos.z) * kz;
@@ -915,6 +953,10 @@ export class MatchView {
         cutBack = true;
       }
       this.updateConfetti(dt);
+      // Cut into and out of the locked free kick camera.
+      const userFk = !!(engine.setPiece && engine.setPiece.type === 'freekick'
+        && typeof engine.isUserSetPiece === 'function' && engine.isUserSetPiece());
+      if (userFk !== this.fkCam) { this.fkCam = userFk; cutBack = true; }
       if (this.goalCam) this.updateGoalCam(dt, engine);
       else if (cutBack) this.snapBroadcastCam(engine);
       else this.updateBroadcastCam(dt, engine);

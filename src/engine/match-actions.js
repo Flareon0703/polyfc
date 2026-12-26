@@ -3,8 +3,9 @@
 
 import {
   FIELD, clamp, dist2, baseSpeed, staminaFactor, laneStats, norm2, isUserChar, gkAttr,
-  freeKickAttr, wallBlocksPath,
+  freeKickAttr, wallBlocksPath, classifyFreeKickShot, FREEKICK_SHOT_LABELS,
 } from './match-helpers.js';
+import { normalizeFoot } from '../data/players.js';
 import { TIMED_ZONE, SHOT_TYPES } from '../data/gameplay.js';
 import {
   shotErrorMul, shotSpeedMul, shotBendMul, lowDrivenActive,
@@ -16,6 +17,28 @@ import {
 const GRAVITY = 20;
 const SET_PIECE_DRAG = 0.16;
 const SET_PIECE_CURVE_DECAY = 0.35;
+// Free kick shot types: speed, accuracy error, bow and late dip for each
+// technique made by the drawn line.
+const FREEKICK_SHOT_MODS = {
+  normal: { speedMul: 1, errorMul: 1, bendMul: 1, dipAcc: 0, dipStart: 0.55 },
+  inside: { speedMul: 1, errorMul: 0.92, bendMul: 1.08, dipAcc: 0, dipStart: 0.55 },
+  outside: { speedMul: 1.07, errorMul: 1.08, bendMul: 0.92, dipAcc: 9, dipStart: 0.55 },
+  knuckle: { speedMul: 1.09, errorMul: 1.18, bendMul: 1, dipAcc: 10, dipStart: 0.5 },
+  knuckleDip: { speedMul: 1.05, errorMul: 1.24, bendMul: 1, dipAcc: 36, dipStart: 0.5 },
+};
+export { FREEKICK_SHOT_LABELS };
+
+/** Solve a 3x3 linear system with Cramer's rule (null when singular). */
+function solve3x3(r1, r2, r3, b) {
+  const m = [r1, r2, r3];
+  const det = (a) => a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+    - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+    + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+  const d = det(m);
+  if (!Number.isFinite(d) || Math.abs(d) < 1e-12) return null;
+  const rep = (col) => m.map((row, i) => row.map((v, j) => (j === col ? b[i] : v)));
+  return [det(rep(0)) / d, det(rep(1)) / d, det(rep(2)) / d];
+}
 
 /**
  * Solve the launch for a drawn set-piece shot so the ball reaches
@@ -23,7 +46,7 @@ const SET_PIECE_CURVE_DECAY = 0.35;
  * at mid-flight. A small numeric solve matches the engine's drag, curve decay
  * and discrete integration; the preview uses this same launch.
  */
-function solveSetPieceLaunch({ ballX, ballY, ballZ, goalZ, targetX, targetY, bend, speed }) {
+function solveSetPieceLaunch({ ballX, ballY, ballZ, goalZ, targetX, targetY, bend, speed, dipAcc = 0, dipStartFrac = 0.55 }) {
   const dx0 = targetX - ballX;
   const dz0 = goalZ - ballZ;
   const D = Math.hypot(dx0, dz0) || 1e-6;
@@ -85,24 +108,151 @@ function solveSetPieceLaunch({ ballX, ballY, ballZ, goalZ, targetX, targetY, ben
     bendEff = 0; curve = 0; vx0 = dx0 / Math.max(axT, 1e-6);
   }
   const vy = (targetY - ballY + 0.5 * GRAVITY * T * T + 0.5 * GRAVITY * T * (1 / 90)) / T;
-  return { vx: vx0, vy, vz: vz0, curve, T, bend: bendEff };
+  // Late dip: the extra downward acceleration starts at tDip and pulls the
+  // ball down faster near the end, so the launch rises a little higher.
+  const tDip = T * dipStartFrac;
+  const dipT = Math.max(0, T - tDip);
+  const vyDip = vy + (0.5 * dipAcc * dipT * dipT + dipAcc * dipT * (1 / 120)) / T;
+  return {
+    vx: vx0, vy: vyDip, vz: vz0, curve, curveLate: 0, curveLateAt: 0,
+    dip: dipAcc, dipAt: tDip, T, bend: bendEff,
+  };
+}
+
+/**
+ * Solve the launch for an S-shaped drawn free kick (a knuckleball): the ball
+ * bows to `devEarly` at about 30% of the flight and to `devLate` at about 72%,
+ * crosses the goal plane at the target, and dips late when `dipAcc` > 0. The
+ * sideways physics is linear, so three unit responses (initial vx, early curve,
+ * late curve) give a 3x3 system that is solved directly.
+ */
+function solveSetPieceSCurveLaunch({ ballX, ballY, ballZ, goalZ, targetX, targetY, devEarly, devLate, speed, dipAcc = 0, dipStartFrac = 0.5, flipFrac = 0.64 }) {
+  const dx0 = targetX - ballX;
+  const dz0 = goalZ - ballZ;
+  const D = Math.hypot(dx0, dz0) || 1e-6;
+  const nx = dz0 / D;
+  const T = clamp(D / Math.max(speed, 8), 0.12, 2.2);
+  // Fixed 1/120 s steps, exactly like simulateSetPiecePath, with the flight
+  // time snapped to a step. This keeps the preview and the live flight true.
+  const dt = 1 / 120;
+  const steps = Math.max(8, Math.round(T * 120));
+  const flightT = steps * dt;
+  // Flip time on a step boundary so the solver, the preview and the live
+  // physics switch the late curve on at the same step.
+  const iFlip = Math.max(1, Math.min(steps - 1, Math.floor(steps * flipFrac)));
+  const flipAt = iFlip * dt;
+  // The early bow holds its width through the wall (about half the flight)
+  // and the late bow peaks near the goal, so a knuckleball swings around the
+  // wall and comes back to the target.
+  const iA = Math.max(1, Math.floor(steps * 0.42));
+  const iB = Math.min(steps - 1, Math.max(iA + 1, Math.floor(steps * 0.8)));
+  // Unit responses of the same discrete physics that simulateSetPiecePath uses.
+  const ax = new Array(steps + 1).fill(0);
+  const g1 = new Array(steps + 1).fill(0);
+  const g2 = new Array(steps + 1).fill(0);
+  const az = new Array(steps + 1).fill(0);
+  {
+    let x1 = 0; let v1 = 1; let x2 = 0; let v2 = 0; let c2 = 1;
+    let x3 = 0; let v3 = 0; let c3 = 1; let z3 = 0; let zv = 1;
+    for (let i = 1; i <= steps; i++) {
+      if (i >= iFlip) { v3 += c3 * dt; c3 *= Math.exp(-SET_PIECE_CURVE_DECAY * dt); }
+      v2 += c2 * dt; c2 *= Math.exp(-SET_PIECE_CURVE_DECAY * dt);
+      x1 += v1 * dt; x2 += v2 * dt; x3 += v3 * dt; z3 += zv * dt;
+      const drag = Math.exp(-SET_PIECE_DRAG * dt);
+      v1 *= drag; v2 *= drag; v3 *= drag; zv *= drag;
+      ax[i] = x1; g1[i] = x2; g2[i] = x3; az[i] = z3;
+    }
+  }
+  const azT = az[steps] || 1e-6;
+  const vz0 = dz0 / azT;
+  const safeNx = Math.abs(nx) > 0.05 ? nx : 0.05;
+  let eDev = devEarly;
+  let lDev = devLate;
+  let sol = null;
+  for (let k = 0; k < 8; k++) {
+    const rA = dx0 * (az[iA] / azT) + eDev / safeNx;
+    const rB = dx0 * (az[iB] / azT) + lDev / safeNx;
+    sol = solve3x3(
+      [ax[steps], g1[steps], g2[steps]],
+      [ax[iA], g1[iA], g2[iA]],
+      [ax[iB], g1[iB], g2[iB]],
+      [dx0, rA, rB],
+    );
+    if (sol && Math.abs(sol[0]) <= 36 && Math.abs(sol[1]) <= 260 && Math.abs(sol[2]) <= 420) break;
+    eDev *= 0.65;
+    lDev *= 0.65;
+    sol = null;
+  }
+  if (!sol) {
+    // Too extreme to bend both ways in this flight time: fall back to one bend.
+    return solveSetPieceLaunch({
+      ballX, ballY, ballZ, goalZ, targetX, targetY, bend: (devEarly + devLate) * 0.5, speed, dipAcc, dipStartFrac,
+    });
+  }
+  const tDip = flightT * dipStartFrac;
+  const dipT = Math.max(0, flightT - tDip);
+  const vy = (targetY - ballY + 0.5 * GRAVITY * flightT * flightT + 0.5 * GRAVITY * flightT * (1 / 90)
+    + 0.5 * dipAcc * dipT * dipT + dipAcc * dipT * (1 / 120)) / flightT;
+  return {
+    vx: sol[0], vy, vz: vz0, curve: sol[1], curveLate: sol[2], curveLateAt: flipAt,
+    dip: dipAcc, dipAt: tDip, T: flightT, bend: eDev, bend2: lDev,
+  };
+}
+
+/** Launch for a drawn free kick with the shot type's speed, bow and dip. */
+function buildFreeKickLaunch({ ballX, ballY, ballZ, goalZ, targetX, targetY, aim, shotType, speed }) {
+  const mod = FREEKICK_SHOT_MODS[shotType] ?? FREEKICK_SHOT_MODS.normal;
+  const effSpeed = speed * mod.speedMul;
+  const bendMul = mod.bendMul ?? 1;
+  const bend = (aim.bend ?? 0) * bendMul;
+  const devEarly = (aim.bendEarly ?? 0) * bendMul;
+  const devLate = (aim.bendLate ?? 0) * bendMul;
+  const base = { ballX, ballY, ballZ, goalZ, targetX, targetY, speed: effSpeed };
+  if (shotType === 'knuckle' || shotType === 'knuckleDip') {
+    if (shotType === 'knuckleDip') {
+      // Raise the dip until the ball climbs over the crossbar on the way and
+      // then drops back under the bar into the goal.
+      let launch = null;
+      for (const dipAcc of [mod.dipAcc, 46, 58, 72, 90, 110]) {
+        launch = solveSetPieceSCurveLaunch({ ...base, devEarly, devLate, dipAcc, dipStartFrac: mod.dipStart });
+        const sim = simulateSetPiecePath(ballX, ballY, ballZ, goalZ, launch);
+        if (sim.apex >= FIELD.goalH + 0.42) break;
+      }
+      return launch;
+    }
+    return solveSetPieceSCurveLaunch({ ...base, devEarly, devLate, dipAcc: mod.dipAcc, dipStartFrac: mod.dipStart });
+  }
+  return solveSetPieceLaunch({ ...base, bend, dipAcc: mod.dipAcc, dipStartFrac: mod.dipStart });
 }
 
 /** Predict a solved set-piece flight with the same physics as updateBall. */
 function simulateSetPiecePath(ballX, ballY, ballZ, goalZ, launch, wallPts = []) {
   const dt = 1 / 120;
   let x = ballX; let y = ballY; let z = ballZ;
-  let vx = launch.vx; let vy = launch.vy; let vz = launch.vz; let curve = launch.curve;
+  let vx = launch.vx; let vy = launch.vy; let vz = launch.vz; let curve = launch.curve ?? 0;
+  let curveLate = launch.curveLate ?? 0;
+  let dip = launch.dip ?? 0;
+  const curveLateAt = launch.curveLateAt ?? 0;
+  const dipAt = launch.dipAt ?? 0;
+  let flight = 0;
+  let apex = y;
   const points = [{ x, y, z }];
   let wallHit = false;
   const maxSteps = Math.ceil((launch.T * 1.15 + 0.15) / dt);
   for (let i = 0; i < maxSteps; i++) {
+    flight += dt;
     const px = x; const py = y; const pz = z;
     vy -= GRAVITY * dt;
+    if (dip && flight >= dipAt - 1e-6) vy -= dip * dt;
     if (curve) {
       vx += curve * dt;
       curve *= Math.exp(-SET_PIECE_CURVE_DECAY * dt);
       if (Math.abs(curve) < 0.1) curve = 0;
+    }
+    if (curveLate && flight >= curveLateAt - 1e-6) {
+      vx += curveLate * dt;
+      curveLate *= Math.exp(-SET_PIECE_CURVE_DECAY * dt);
+      if (Math.abs(curveLate) < 0.1) curveLate = 0;
     }
     x += vx * dt;
     y += vy * dt;
@@ -110,6 +260,7 @@ function simulateSetPiecePath(ballX, ballY, ballZ, goalZ, launch, wallPts = []) 
     const drag = Math.exp(-SET_PIECE_DRAG * dt);
     vx *= drag;
     vz *= drag;
+    if (y > apex) apex = y;
     if (y <= FIELD.ballR) {
       y = FIELD.ballR;
       if (vy < -1.4) vy = -vy * 0.5; else vy = 0;
@@ -127,7 +278,7 @@ function simulateSetPiecePath(ballX, ballY, ballZ, goalZ, launch, wallPts = []) 
     }
     if (i % 4 === 0) points.push({ x, y, z });
   }
-  return { points, wallHit };
+  return { points, wallHit, apex };
 }
 
 export default {
@@ -588,7 +739,7 @@ export default {
     b.shotBy = null;
     b.shotTeam = null;
     b.assistCandidate = null;
-    b.curve = 0;
+    b.curve = 0; b.curveLate = 0; b.curveLateAt = 0; b.dip = 0; b.dipAt = 0; b.flightT = 0; b.knuckle = false;
     b.vx = ux * speed;
     b.vz = uz * speed;
     b.vy = vy;
@@ -767,7 +918,7 @@ export default {
     b.shotRange = dGoal;
     b.shotType = shotType;
     b.lastSavedSeq = null;
-    b.curve = curveAccel;
+    b.curve = curveAccel; b.curveLate = 0; b.curveLateAt = 0; b.dip = 0; b.dipAt = 0; b.flightT = 0; b.knuckle = false;
     b.vx = rx * speed;
     b.vz = rz * speed;
     b.vy = vy;
@@ -1055,8 +1206,10 @@ export default {
     const oppTeam = this.teams[1 - owner.teamIndex];
     const userActive = this.userControl !== 'ai' ? this.activePlayer() : null;
     // Horror tackles: the opponent AI lunges in wildly against the user's team,
-    // giving away free kicks and penalties instead of defending well.
-    const horrorMode = oppTeam.index === 1 && owner.teamIndex === 0
+    // giving away free kicks and penalties instead of defending well. This only
+    // happens in the opponent's half, so your free kicks come from that half.
+    const oppHalf = owner.z * owner.team.attackDir > 0;
+    const horrorMode = oppTeam.index === 1 && owner.teamIndex === 0 && oppHalf
       && (this.userControl === 'team' || this.userControl === 'pro');
     const ownGoalZ = -oppTeam.attackDir * FIELD.halfL;
     for (const p of oppTeam.outfield) {
@@ -1150,6 +1303,10 @@ export default {
     if (tackler.sentOff || victim.sentOff || tackler === victim) return false;
     if (tackler.teamIndex === victim.teamIndex || tackler.isGK) return false;
     if (this.setPiece && (this.setPiece.type === 'freekick' || this.setPiece.type === 'penalty')) return false;
+    // Your team only gets free kicks in the opponent's half: an AI foul on you
+    // in your own half is not given.
+    if (victim.teamIndex === 0 && tackler.teamIndex === 1 && (this.userControl === 'team' || this.userControl === 'pro')
+      && victim.z * victim.team.attackDir <= 0) return false;
     if (dist2(tackler.x, tackler.z, victim.x, victim.z) > 3.0) return false;
     const base = kind === 'horror' ? 0.9 : kind === 'slide' ? 0.26 : kind === 'lunge' ? 0.11 : 0.045;
     let prob = base * foulChanceMul(tackler, kind);
@@ -1436,6 +1593,7 @@ export default {
       spotZ: sp.spotZ ?? this.ball.z,
       goalZ: FIELD.halfL,
       freeKick: freeKickAttr(taker),
+      foot: normalizeFoot(taker.foot),
       hasWall: wall.length > 0,
       wall,
       until: sp.until,
@@ -1462,10 +1620,15 @@ export default {
 
   _setPieceAim(aim = {}) {
     const num = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
+    const flag = (v) => v === true || v === 1 || v === 'true';
     return {
       targetX: clamp(num(aim?.targetX, 0), -(FIELD.goalHalfW + 1.8), FIELD.goalHalfW + 1.8),
       targetY: clamp(num(aim?.targetY, 1.0), 0.5, 4.5),
       bend: clamp(num(aim?.bend, 0), -10, 10),
+      bendEarly: clamp(num(aim?.bendEarly, 0), -10, 10),
+      bendLate: clamp(num(aim?.bendLate, 0), -10, 10),
+      sCurve: flag(aim?.sCurve),
+      overBar: flag(aim?.overBar),
       power: clamp(num(aim?.power, 0.8), 0.4, 1),
     };
   },
@@ -1489,6 +1652,40 @@ export default {
     return clamp((base + (power - 0.8) * 4) * shotSpeedMul(p, ctx), 20, 30);
   },
 
+  /** Free kick shot type from the drawn line (penalties are always plain). */
+  _setPieceShotType(p, type, a) {
+    if (type !== 'freekick') return 'normal';
+    return classifyFreeKickShot({
+      foot: p?.foot, bend: a.bend, sCurve: a.sCurve, overBar: a.overBar, targetY: a.targetY,
+    });
+  },
+
+  /** Turn the drawn aim into a shot: type, aim point, launch and speed (no error). */
+  _resolveUserSetPiece(p, type, a) {
+    const clean = type === 'freekick'
+      ? a
+      : { ...a, bend: 0, bendEarly: 0, bendLate: 0, sCurve: false, overBar: false };
+    const shotType = this._setPieceShotType(p, type, clean);
+    const mod = FREEKICK_SHOT_MODS[shotType] ?? FREEKICK_SHOT_MODS.normal;
+    const targetX = clean.targetX;
+    let targetY = clean.targetY;
+    if (shotType === 'knuckleDip') {
+      // Aimed over the bar: the dip drags the ball back under the bar. An
+      // S-line drawn up and back down keeps the drawn target inside the goal.
+      targetY = clean.targetY > FIELD.goalH
+        ? clamp(FIELD.goalH - 0.25 - (clean.targetY - FIELD.goalH) * 0.5, 0.55, FIELD.goalH - 0.2)
+        : clamp(clean.targetY, 0.5, FIELD.goalH - 0.25);
+    }
+    const foot = normalizeFoot(p?.foot);
+    const ctx = this._setPieceTraitCtx(p, type, clean.power);
+    const speed = this._setPieceSpeed(p, type, clean.power, ctx);
+    const launch = buildFreeKickLaunch({
+      ballX: this.ball.x, ballY: FIELD.ballR, ballZ: this.ball.z, goalZ: FIELD.halfL,
+      targetX, targetY, aim: { ...clean, foot }, shotType, speed,
+    });
+    return { shotType, mod, targetX, targetY, launch, ctx, speed, foot };
+  },
+
   /** Ideal trajectory for the drawn aim line (no random accuracy error). */
   previewUserSetPiece(aim = {}) {
     if (!this.isUserSetPiece()) return null;
@@ -1496,17 +1693,12 @@ export default {
     const p = this.playersById[sp.takerId];
     if (!p) return null;
     const a = this._setPieceAim(aim);
-    const bend = sp.type === 'penalty' ? 0 : a.bend;
-    const ctx = this._setPieceTraitCtx(p, sp.type, a.power);
-    const speed = this._setPieceSpeed(p, sp.type, a.power, ctx);
-    const launch = solveSetPieceLaunch({
-      ballX: this.ball.x, ballY: FIELD.ballR, ballZ: this.ball.z,
-      goalZ: FIELD.halfL, targetX: a.targetX, targetY: a.targetY, bend, speed,
-    });
+    const shot = this._resolveUserSetPiece(p, sp.type, a);
     const wallPts = (sp.wall ?? []).map((id) => this.playersById[id])
       .filter((w) => w && w.inWall && !w.sentOff)
       .map((w) => ({ x: w.wallX ?? w.x, z: w.wallZ ?? w.z }));
-    return simulateSetPiecePath(this.ball.x, FIELD.ballR, this.ball.z, FIELD.halfL, launch, wallPts);
+    const sim = simulateSetPiecePath(this.ball.x, FIELD.ballR, this.ball.z, FIELD.halfL, shot.launch, wallPts);
+    return { ...sim, shotType: shot.shotType, foot: shot.foot };
   },
 
   /** Strike the drawn free kick or penalty: accuracy error, then a real shot. */
@@ -1517,24 +1709,30 @@ export default {
     if (!p || p.sentOff || this.ball.owner !== p) return false;
     const type = sp.type;
     const a = this._setPieceAim(aim);
-    const ctx = this._setPieceTraitCtx(p, type, a.power);
+    const base = this._resolveUserSetPiece(p, type, a);
+    const shotType = base.shotType;
+    const ctx = base.ctx;
     const skill = this._setPieceSkill(p, type);
     const accuracy = clamp((skill - 30) / 65, 0, 1);
-    const sigma = (type === 'penalty' ? 0.55 : 0.95) * (1 - accuracy) * shotErrorMul(p, ctx);
+    const sigma = (type === 'penalty' ? 0.55 : 0.95) * (1 - accuracy) * shotErrorMul(p, ctx) * base.mod.errorMul;
     const sigmaY = sigma * 0.7;
     const rng = this.rng;
-    const tx = clamp(a.targetX + (rng() * 2 - 1) * sigma,
+    const tx = clamp(base.targetX + (rng() * 2 - 1) * sigma,
       -(FIELD.goalHalfW + 1.8), FIELD.goalHalfW + 1.8);
-    const ty = clamp(a.targetY + (rng() * 2 - 1) * sigmaY, 0.5, 4.5);
-    const bendBase = type === 'penalty' ? 0 : a.bend;
-    const bend = clamp(bendBase + (type === 'penalty' ? 0 : (rng() * 2 - 1) * (1 - accuracy) * 1.2), -10, 10);
-    const speed = this._setPieceSpeed(p, type, a.power, ctx);
+    const ty = clamp(base.targetY + (rng() * 2 - 1) * sigmaY, 0.5, 4.5);
+    const knuckle = shotType === 'knuckle' || shotType === 'knuckleDip';
+    // The S-shaped types are not single-bend kicks, so the bow error is skipped.
+    const bendErr = type === 'penalty' || knuckle ? 0 : (rng() * 2 - 1) * (1 - accuracy) * 1.2;
+    const bend = clamp((type === 'penalty' ? 0 : a.bend + bendErr), -10, 10);
+    const cleanAim = type === 'penalty'
+      ? { ...a, bend: 0, bendEarly: 0, bendLate: 0, sCurve: false, overBar: false }
+      : { ...a, bend };
     const b = this.ball;
     const bx = b.x; const bz = b.z;
     const goalZ = FIELD.halfL;
-    const launch = solveSetPieceLaunch({
+    const launch = buildFreeKickLaunch({
       ballX: bx, ballY: FIELD.ballR, ballZ: bz,
-      goalZ, targetX: tx, targetY: ty, bend, speed,
+      goalZ, targetX: tx, targetY: ty, aim: { ...cleanAim, foot: base.foot }, shotType, speed: base.speed,
     });
     const dGoal = Math.hypot(tx - bx, goalZ - bz) || 1;
 
@@ -1561,6 +1759,12 @@ export default {
     b.shotType = 'normal';
     b.lastSavedSeq = null;
     b.curve = launch.curve;
+    b.curveLate = launch.curveLate ?? 0;
+    b.curveLateAt = launch.curveLateAt ?? 0;
+    b.dip = launch.dip ?? 0;
+    b.dipAt = launch.dipAt ?? 0;
+    b.flightT = 0;
+    b.knuckle = knuckle;
     b.vx = launch.vx;
     b.vz = launch.vz;
     b.vy = launch.vy;
@@ -1582,7 +1786,7 @@ export default {
     this.userShootArmed = false;
     this.emit({
       type: 'shot', playerId: p.id, team: p.teamIndex, user: true, timed: false,
-      shotType: 'normal', setPiece: type,
+      shotType: 'normal', setPiece: type, kickType: shotType,
     });
     return true;
   },
@@ -1617,6 +1821,7 @@ export default {
     const prevTeam = this.teamInPossession;
     b.owner = p;
     b.vx = 0; b.vy = 0; b.vz = 0; b.curve = 0;
+    b.curveLate = 0; b.curveLateAt = 0; b.dip = 0; b.dipAt = 0; b.flightT = 0; b.knuckle = false;
     b.y = FIELD.ballR;
     b.inPass = false;
     b.passTeam = null;

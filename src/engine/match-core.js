@@ -76,6 +76,9 @@ export class MatchCore {
       passKind: null, passTargetX: 0, passTargetZ: 0, isShot: false, shotBy: null, shotTeam: null, shotSeq: 0,
       shotRange: 0, assistCandidate: null, lastTouchTeam: null, lastTouchId: null,
       pickupLockId: null, pickupLockUntil: 0, lastSavedSeq: null, curve: 0,
+      // Extra ball spin for drawn free kicks: a late second curve (knuckleball)
+      // and a late downward dip (knuckleball dip), both timed from the strike.
+      curveLate: 0, curveLateAt: 0, dip: 0, dipAt: 0, flightT: 0, knuckle: false,
       // Set-piece shot markers: a direct free kick or penalty goal is credited
       // to the taker and tracked for career titles.
       setPieceType: null, setPieceBy: null, setPieceWall: null,
@@ -327,6 +330,7 @@ export class MatchCore {
     b.pickupLockId = null; b.lastSavedSeq = null;
     b.lastTouchTeam = null; b.lastTouchId = null;
     b.vx = 0; b.vy = 0; b.vz = 0; b.x = 0; b.z = 0; b.y = FIELD.ballR; b.curve = 0;
+    b.curveLate = 0; b.curveLateAt = 0; b.dip = 0; b.dipAt = 0; b.flightT = 0; b.knuckle = false;
 
     for (const team of this.teams) {
       const dir = team.attackDir;
@@ -691,7 +695,7 @@ export class MatchCore {
       if (b.vx * s > 0) b.vx = -b.vx * 0.15;
     }
     if (b.y <= FIELD.ballR + 0.001 && Math.abs(b.vy) < 0.6) b.vy = 0;
-    b.curve = 0;
+    b.curve = 0; b.curveLate = 0; b.dip = 0;
   }
 
   // -------------------------------------------------------------------------

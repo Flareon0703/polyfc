@@ -748,6 +748,7 @@ body.in-match #stage-vignette { opacity: 0; }
 }
 .seg-btn:hover { color: var(--text); }
 .seg-btn.selected { background: var(--lime); color: #0A1607; }
+.foot-seg { margin: 6px 0 2px; }
 .controls-mini {
   margin: 16px 0;
   padding: 12px;

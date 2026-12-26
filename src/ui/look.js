@@ -113,6 +113,7 @@ export function lookModalBody(app) {
         ${chipRow('Hair style', 'style', LOOK_STYLES, look.style)}
         ${swatchRow('Boots', 'boots', LOOK_BOOTS, look.boots)}
         ${chipRow('Accessory', 'accessory', LOOK_ACCESSORIES, look.accessory)}
+        ${chipRow('Dominant foot', 'foot', [{ id: 'right', name: 'Right foot' }, { id: 'left', name: 'Left foot' }], look.foot)}
         <div class="look-row">
           <span class="look-label">Shirt number</span>
           <div class="look-num" role="group" aria-label="Shirt number">
@@ -125,7 +126,7 @@ export function lookModalBody(app) {
   return `<div class="modal-head">
       <div class="kicker">Your player</div>
       <h2>Customise your character</h2>
-      <p class="modal-sub">Your look and PlayStyles show on one character: your pro in Career, your keeper in Goalkeeper mode, or your striker in other live matches.</p>
+      <p class="modal-sub">Your look, dominant foot and PlayStyles show on one character: your pro in Career, your keeper in Goalkeeper mode, or your striker in other live matches.</p>
     </div>
     <div class="look-tabs" role="tablist">
       <button class="look-tab ${tab === 'look' ? 'selected' : ''}" data-action="look-tab" data-tab="look" role="tab" aria-selected="${tab === 'look'}">Look</button>

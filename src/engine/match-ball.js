@@ -18,11 +18,20 @@ function predictAtPlane(b, planeZ, curveScale = 1) {
   const t = (planeZ - b.z) / b.vz;
   if (t < -0.02 || t > 1.5) return null;
   const curve = (b.curve ?? 0) * curveScale;
-  return {
-    t,
-    x: b.x + b.vx * t + 0.5 * curve * t * t,
-    y: b.y + b.vy * t - 0.5 * GRAVITY * t * t,
-  };
+  const tNow = b.flightT ?? 0;
+  let x = b.x + b.vx * t + 0.5 * curve * t * t;
+  let y = b.y + b.vy * t - 0.5 * GRAVITY * t * t;
+  // Late second curve (knuckleball): starts at curveLateAt after the strike.
+  if (b.curveLate) {
+    const tl = Math.max(0, (b.curveLateAt ?? 0) - tNow);
+    if (t > tl) x += 0.5 * b.curveLate * curveScale * (t - tl) * (t - tl);
+  }
+  // Late dip (knuckleball dip and outside-of-the-foot shots).
+  if (b.dip) {
+    const td = Math.max(0, (b.dipAt ?? 0) - tNow);
+    if (t > td) y -= 0.5 * b.dip * (t - td) * (t - td);
+  }
+  return { t, x, y };
 }
 
 export default {
@@ -40,36 +49,54 @@ export default {
       b.z = clamp(o.z + o.dirZ * lead, -FIELD.halfL - 0.25, FIELD.halfL + 0.25);
       b.y = FIELD.ballR;
       b.vx = 0; b.vy = 0; b.vz = 0; b.curve = 0;
+      b.curveLate = 0; b.dip = 0; b.knuckle = false; b.flightT = 0;
       return;
     }
 
     const prevX = b.x;
     const prevY = b.y;
     const prevZ = b.z;
+    // Knuckleballs and dipping shots spin late. While that spin is active the
+    // flight steps at up to 1/120 s, so the live ball matches the drawn
+    // preview and the launch solver (which use 1/120 s steps).
+    const spinTricks = !!(b.curveLate || b.dip);
+    const subSteps = spinTricks ? Math.max(1, Math.ceil(dt / (1 / 120) - 1e-6)) : 1;
+    const h = dt / subSteps;
+    for (let sub = 0; sub < subSteps; sub++) {
+      b.flightT = (b.flightT ?? 0) + h;
+      b.vy -= GRAVITY * h;
+      if (b.dip && b.flightT >= (b.dipAt ?? 0) - 1e-6) b.vy -= b.dip * h;
+      if (b.curve) {
+        // Lateral bend on a curve shot. It fades slowly in the air and dies on
+        // the turf so a parried or rolling ball stops curling.
+        b.vx += b.curve * h;
+        b.curve *= Math.exp(-0.35 * h);
+        if (Math.abs(b.curve) < 0.1) b.curve = 0;
+      }
+      if (b.curveLate && b.flightT >= (b.curveLateAt ?? 0) - 1e-6) {
+        // Second bend of a knuckleball: the ball swings back the other way late.
+        b.vx += b.curveLate * h;
+        b.curveLate *= Math.exp(-0.35 * h);
+        if (Math.abs(b.curveLate) < 0.1) b.curveLate = 0;
+      }
+      b.x += b.vx * h;
+      b.y += b.vy * h;
+      b.z += b.vz * h;
 
-    b.vy -= GRAVITY * dt;
-    if (b.curve) {
-      // Lateral bend on a curve shot. It fades slowly in the air and dies on
-      // the turf so a parried or rolling ball stops curling.
-      b.vx += b.curve * dt;
-      b.curve *= Math.exp(-0.35 * dt);
-      if (Math.abs(b.curve) < 0.1) b.curve = 0;
-    }
-    b.x += b.vx * dt;
-    b.y += b.vy * dt;
-    b.z += b.vz * dt;
+      const drag = Math.exp(-0.16 * h);
+      b.vx *= drag; b.vz *= drag;
 
-    const drag = Math.exp(-0.16 * dt);
-    b.vx *= drag; b.vz *= drag;
-
-    if (b.y <= FIELD.ballR) {
-      b.y = FIELD.ballR;
-      if (b.vy < -1.4) b.vy = -b.vy * 0.5; else b.vy = 0;
-      const roll = Math.exp(-1.15 * dt);
-      b.vx *= roll; b.vz *= roll;
-      if (b.curve) b.curve *= Math.exp(-3 * dt);
-      if (Math.abs(b.vx) < 0.05) b.vx = 0;
-      if (Math.abs(b.vz) < 0.05) b.vz = 0;
+      if (b.y <= FIELD.ballR) {
+        b.y = FIELD.ballR;
+        if (b.vy < -1.4) b.vy = -b.vy * 0.5; else b.vy = 0;
+        const roll = Math.exp(-1.15 * h);
+        b.vx *= roll; b.vz *= roll;
+        if (b.curve) b.curve *= Math.exp(-3 * h);
+        // Spin dies on the turf: a bouncing or rolling ball stops swerving.
+        b.curveLate = 0; b.dip = 0; b.knuckle = false;
+        if (Math.abs(b.vx) < 0.05) b.vx = 0;
+        if (Math.abs(b.vz) < 0.05) b.vz = 0;
+      }
     }
 
     this.resolvePosts();
@@ -182,7 +209,9 @@ export default {
     const read = clamp(0.22 + keeperSkill(gk) * 0.352, 0.2, 0.8);
     const readPred = predictAtPlane(b, ownGoalZ, read);
     const readX = readPred ? readPred.x : pred.x;
-    const wrongFooted = Math.min(Math.abs(readX - pred.x), 1.2);
+    // A knuckleball swerves both ways and dips: even a good keeper reads it badly.
+    let wrongFooted = Math.min(Math.abs(readX - pred.x), 1.2);
+    if (b.knuckle) wrongFooted = Math.min(1.2, wrongFooted + 0.4);
 
     let chance = 0.68 + (gkReflexes - 68) * 0.008 + (gkHandling - 68) * 0.004 + (gkPositioning - 68) * 0.004;
     chance -= clamp((speed - 19) * 0.011, 0, 0.26);
@@ -194,6 +223,7 @@ export default {
     if (gk.teamIndex === 1) chance *= Math.sqrt(this.diff.aiAccuracy);
     else chance /= Math.sqrt(this.diff.aiAccuracy);
     chance += gkSaveChanceBonus(gk, { speed, shotRange: b.shotRange ?? 99 });
+    if (b.knuckle) chance -= 0.12;
     chance = clamp(chance, 0.22, 0.93);
 
     // The dive animation starts on every attempt, saved or not.
@@ -472,6 +502,7 @@ export default {
     b.shotTeam = null;
     b.assistCandidate = null;
     b.vx = 0; b.vy = 0; b.vz = 0; b.curve = 0;
+    b.curveLate = 0; b.curveLateAt = 0; b.dip = 0; b.dipAt = 0; b.flightT = 0; b.knuckle = false;
     b.x = x; b.z = z; b.y = FIELD.ballR;
     b.pickupLockId = null;
     b.isCornerCross = false;

@@ -4,12 +4,15 @@ import { MatchEngine } from '../src/engine/match.js';
 import { CLUBS } from '../src/data/clubs.js';
 import { getStyleEngine } from '../src/data/playstyles.js';
 import { DIFFICULTIES, POSITIONS, POSITION_ORDER } from '../src/data/origins.js';
-import { buildClubLineup, boostLineup } from '../src/engine/lineup.js';
+import { buildClubLineup, boostLineup, buildProPlayer } from '../src/engine/lineup.js';
 import {
   createCareerState, getCareerMatchSetup, simulateCareerMatch, finalizeCareerRound, contributionCount,
-  upgradeProAttribute, getCareerTitles, CAREER_TITLES,
+  upgradeProAttribute, setProFoot, getCareerTitles, CAREER_TITLES,
 } from '../src/engine/career.js';
-import { FREEKICK_ATTRIBUTE_KEYS, ALL_ATTRIBUTE_KEYS, ATTRIBUTE_LABELS, deriveFreeKick } from '../src/data/players.js';
+import {
+  FREEKICK_ATTRIBUTE_KEYS, ALL_ATTRIBUTE_KEYS, ATTRIBUTE_LABELS, deriveFreeKick, normalizeFoot, FOOT_LABELS,
+} from '../src/data/players.js';
+import { FIELD, classifyFreeKickShot, FREEKICK_SHOT_LABELS } from '../src/engine/match-helpers.js';
 import {
   PERSONALITIES, PERSONALITY_ORDER, PLAYSTYLE_GROUPS, PLAYSTYLE_LIST, normalizeTraits,
 } from '../src/data/traits.js';
@@ -1188,6 +1191,207 @@ check('preset competitive', comp.preset.id === 'competitive' && comp.preset.pass
     if (Math.hypot(q.x - s.x, q.z - s.z) > 0.08) tMoved++;
   }
   check('a throw-in does not freeze the other players', throwEng.setPiece?.type === 'throwin' && tMoved >= 2, `setPiece=${throwEng.setPiece?.type} moved=${tMoved}`);
+
+  // 18k. Free kicks only come from the opponent's half.
+  const hOwn = runHorror(-12);
+  const hOwnDeep = runHorror(-26);
+  const fkGate = (() => {
+    const eng = makeEngine();
+    eng.phase = 'play'; eng.time = 5; eng.foulCooldown = 0; eng.rng = () => 0;
+    const victim = eng.teams[0].outfield.find((q) => q.role === 'FWD');
+    const def = eng.teams[1].outfield.find((q) => q.role === 'DEF');
+    victim.x = 0; victim.z = -8; def.x = 0; def.z = -9.2;
+    const own = eng.maybeFoul(def, victim, 'slide');
+    const spOwn = eng.setPiece;
+    victim.z = 8; def.z = 6.8;
+    const opp = eng.maybeFoul(def, victim, 'slide');
+    return { own, spOwn, opp, spOpp: eng.setPiece };
+  })();
+  check('AI tackles in your own half never give you a free kick',
+    !hOwn.ev && !hOwn.eng.setPiece && hOwn.eng.phase === 'play'
+    && !hOwnDeep.ev && !hOwnDeep.eng.setPiece && hOwnDeep.eng.phase === 'play'
+    && hOwn.eng.isUserSetPiece() === false
+    && fkGate.own === false && fkGate.spOwn == null && fkGate.opp === true && fkGate.spOpp?.type === 'freekick' && fkGate.spOpp.team === 0,
+    `ownHalf=${hOwn.ev?.kind ?? 'none'}/${hOwn.eng.setPiece?.type ?? 'none'} deep=${hOwnDeep.ev?.kind ?? 'none'} gate=${fkGate.own}/${fkGate.opp}/${fkGate.spOpp?.type} oppHalf=${hOut.ev?.kind}/${hOut.eng.setPiece?.type} box=${hIn.ev?.kind}/${hIn.eng.setPiece?.type}`);
+
+  // 18l. Dominant foot: stored on the pro and the look, switchable in the career.
+  {
+    const lookDefault = normalizeLook({});
+    const lookLeft = normalizeLook({ foot: 'left' });
+    const lookBad = normalizeLook({ foot: 'bogus' });
+    check('dominant foot is normalized and defaults to right',
+      normalizeFoot('Left') === 'left' && normalizeFoot('RIGHT') === 'right' && normalizeFoot(undefined) === 'right'
+      && normalizeFoot('') === 'right' && lookDefault.foot === 'right' && lookLeft.foot === 'left' && lookBad.foot === 'right'
+      && FOOT_LABELS.right === 'Right' && FOOT_LABELS.left === 'Left',
+      `left=${normalizeFoot('Left')} default=${lookDefault.foot} bad=${lookBad.foot}`);
+    const leftPro = buildProPlayer({ name: 'Luca Sinistro', position: 'CM', originId: 'dockyard', styleId: 'press', seedText: 'foot-test', foot: 'left' });
+    const rightPro = buildProPlayer({ name: 'Luca Destro', position: 'CM', originId: 'dockyard', styleId: 'press', seedText: 'foot-test' });
+    check('a created pro keeps the chosen dominant foot', leftPro.foot === 'left' && rightPro.foot === 'right', `left=${leftPro.foot} right=${rightPro.foot}`);
+    const footState = createCareerState({ name: 'Luca Sinistro', position: 'CM', originId: 'dockyard', styleId: 'press', clubId: 'bayern', seed: 7, foot: 'left' });
+    const footSetup = getCareerMatchSetup(footState);
+    const footEntry = footSetup.userLineup.find((q) => q.isPro);
+    const flip = setProFoot(footState, 'RIGHT');
+    const flip2 = setProFoot(footState, 'left');
+    const footState2 = createCareerState({ name: 'Luca Destro', position: 'CM', originId: 'dockyard', styleId: 'press', clubId: 'bayern', seed: 7 });
+    check('a new career starts with the chosen foot and can change it later',
+      footState.pro.foot === 'left' && footEntry?.foot === 'left' && flip.ok === true && flip2.ok === true
+      && flip2.msg === 'Dominant foot: Left foot.' && footState.pro.foot === 'left'
+      && footState2.pro.foot === 'right' && setProFoot(footState2, 'left').ok === true && footState2.pro.foot === 'left',
+      `pro=${footState.pro.foot} lineup=${footEntry?.foot} flip1=${flip.msg} flip2=${flip2.msg} default=${footState2.pro.foot === 'left' ? 'switchable' : 'right'}`);
+  }
+
+  // 18m. Shot types from the drawn line and the dominant foot.
+  {
+    const cls = classifyFreeKickShot;
+    check('free kick shot type follows the dominant foot and the drawn bend',
+      cls({ foot: 'right', bend: 3 }) === 'outside' && cls({ foot: 'right', bend: -3 }) === 'inside'
+      && cls({ foot: 'left', bend: 3 }) === 'inside' && cls({ foot: 'left', bend: -3 }) === 'outside'
+      && cls({ foot: 'right', bend: 0.1 }) === 'normal' && cls({ foot: 'left', bend: 0 }) === 'normal'
+      && cls({ foot: 'right', bend: 3, sCurve: true }) === 'knuckle' && cls({ foot: 'left', bend: -3, sCurve: true }) === 'knuckle'
+      && cls({ foot: 'right', bend: 3, sCurve: true, overBar: true }) === 'knuckleDip'
+      && cls({ foot: 'left', bend: 0, sCurve: true, targetY: FIELD.goalH + 0.8 }) === 'knuckleDip'
+      && FREEKICK_SHOT_LABELS.normal === 'Normal shot' && FREEKICK_SHOT_LABELS.inside === 'Inside of the foot'
+      && FREEKICK_SHOT_LABELS.outside === 'Outside of the foot' && FREEKICK_SHOT_LABELS.knuckle === 'Knuckleball'
+      && FREEKICK_SHOT_LABELS.knuckleDip === 'Knuckleball dip',
+      `r+3=${cls({ foot: 'right', bend: 3 })} r-3=${cls({ foot: 'right', bend: -3 })} l+3=${cls({ foot: 'left', bend: 3 })} l-3=${cls({ foot: 'left', bend: -3 })}`);
+
+    const fkAt = (foot, x, z) => {
+      const eng = makeEngine();
+      eng.phase = 'play';
+      const taker = eng.activePlayer();
+      taker.foot = foot; taker.x = x; taker.z = z;
+      const fouler = eng.teams[1].outfield.find((q) => q.role === 'DEF');
+      fouler.x = x; fouler.z = z - 1.4;
+      eng.teams[1].outfield.forEach((q) => { if (q !== fouler) { q.x = -6; q.z = -12; } });
+      eng.rng = () => 0.5;
+      eng.commitFoul(fouler, taker, 'slide');
+      eng.drainEvents();
+      return eng;
+    };
+    const prevEnd = (prev) => prev.points[prev.points.length - 1];
+
+    // Foot on the set piece, and inside/outside/normal from the bend for each foot.
+    const eRight = fkAt('right', 0, 14);
+    const infoR = eRight.getSetPieceInfo();
+    const pOut = eRight.previewUserSetPiece({ targetX: 2.4, targetY: 1.4, bend: 3, power: 0.9 });
+    const pIn = eRight.previewUserSetPiece({ targetX: 1.6, targetY: 1.4, bend: -3, power: 0.9 });
+    const pNorm = eRight.previewUserSetPiece({ targetX: 2.0, targetY: 1.4, bend: 0, power: 0.9 });
+    const eLeft = fkAt('left', 0, 14);
+    const infoL = eLeft.getSetPieceInfo();
+    const pLOut = eLeft.previewUserSetPiece({ targetX: 1.6, targetY: 1.4, bend: -3, power: 0.9 });
+    const pLIn = eLeft.previewUserSetPiece({ targetX: 2.4, targetY: 1.4, bend: 3, power: 0.9 });
+    check('the taker foot sets right-foot inside/outside shots and left-foot mirrors them',
+      infoR?.type === 'freekick' && infoR.foot === 'right' && infoL?.foot === 'left'
+      && pOut.shotType === 'outside' && pOut.foot === 'right' && pIn.shotType === 'inside' && pNorm.shotType === 'normal'
+      && pLOut.shotType === 'outside' && pLOut.foot === 'left' && pLIn.shotType === 'inside'
+      && Math.abs(prevEnd(pOut).x - 2.4) < 0.05 && Math.abs(prevEnd(pIn).x - 1.6) < 0.05 && Math.abs(prevEnd(pNorm).x - 2.0) < 0.05,
+      `right foot: +3=${pOut.shotType} -3=${pIn.shotType} 0=${pNorm.shotType}; left foot: -3=${pLOut.shotType} +3=${pLIn.shotType}; foot=${infoR?.foot}/${infoL?.foot}`);
+
+    // Inside vs outside swing opposite ways around a central wall.
+    const curlRun = (eng, aim) => {
+      eng.previewUserSetPiece(aim);
+      eng.rng = () => 0.5;
+      eng.strikeUserSetPiece(aim);
+      const shotEv = eng.drainEvents().find((e) => e.type === 'shot');
+      const b = eng.ball;
+      const launch = { vx: b.vx, curve: b.curve, curveLate: b.curveLate, dip: b.dip, knuckle: b.knuckle };
+      const evs = [];
+      for (let i = 0; i < 400; i++) {
+        eng.step(1 / 60, empty);
+        evs.push(...eng.drainEvents());
+        if (eng.phase !== 'play') break;
+      }
+      return { shotEv, launch, evs };
+    };
+    const insideRun = curlRun(eRight, { targetX: 1.6, targetY: 1.4, bend: -3, power: 0.9 });
+    const outsideRun = curlRun(fkAt('right', 0, 14), { targetX: 2.4, targetY: 1.4, bend: 3, power: 0.9 });
+    // A right-footed taker bends his inside shot (line drawn right, bend -3)
+    // toward +x and his outside shot (line drawn left, bend +3) toward -x.
+    check('inside and outside of the foot curl opposite ways and report their kick type',
+      insideRun.shotEv?.kickType === 'inside' && insideRun.launch.curve > 1 && insideRun.launch.curveLate === 0
+      && outsideRun.shotEv?.kickType === 'outside' && outsideRun.launch.curve < -1 && outsideRun.launch.curveLate === 0
+      && insideRun.launch.knuckle === false && outsideRun.launch.knuckle === false,
+      `inside(curve=${insideRun.launch.curve.toFixed(1)}, late=${insideRun.launch.curveLate}, dip=${insideRun.launch.dip}); outside(curve=${outsideRun.launch.curve.toFixed(1)}, late=${outsideRun.launch.curveLate}, dip=${outsideRun.launch.dip}); kick=${insideRun.shotEv?.kickType}/${outsideRun.shotEv?.kickType}`);
+
+    // S-shaped line: knuckleball, swings left then right around the wall.
+    const kEng = fkAt('right', 0, 14);
+    const kAim = { targetX: 2.2, targetY: 1.5, bendEarly: 3.0, bendLate: -3.0, sCurve: true, power: 0.9 };
+    const kPrev = kEng.previewUserSetPiece(kAim);
+    const kBx = kEng.ball.x; const kBz = kEng.ball.z;
+    const kDx = kAim.targetX - kBx; const kDz = FIELD.halfL - kBz; const kD = Math.hypot(kDx, kDz);
+    const kUx = kDx / kD; const kUz = kDz / kD;
+    const perps = kPrev.points.map((pt) => {
+      const rx = pt.x - kBx; const rz = pt.z - kBz;
+      return { t: (rx * kUx + rz * kUz) / kD, perp: rx * kUz - rz * kUx };
+    });
+    const earlyPerp = Math.max(...perps.filter((q) => q.t > 0.1 && q.t < 0.45).map((q) => q.perp));
+    const latePerp = Math.min(...perps.filter((q) => q.t > 0.6 && q.t < 0.95).map((q) => q.perp));
+    kEng.rng = () => 0.5;
+    const kStruck = kEng.strikeUserSetPiece(kAim);
+    const kEv = kEng.drainEvents().find((e) => e.type === 'shot');
+    const kb = kEng.ball;
+    const kEvs = [];
+    for (let i = 0; i < 400; i++) {
+      kEng.step(1 / 60, empty);
+      kEvs.push(...kEng.drainEvents());
+      if (kEng.phase !== 'play') break;
+    }
+    check('an S-shaped line is a knuckleball: it swings both ways around the wall and scores',
+      kPrev.shotType === 'knuckle' && kStruck === true && kEv?.kickType === 'knuckle' && kb.knuckle === true
+      && kb.curve * kb.curveLate < 0 && Math.abs(kb.curve) > 10 && Math.abs(kb.curveLate) > 10
+      && kPrev.wallHit === false && earlyPerp > 0.8 && latePerp < -0.8
+      && Math.abs(prevEnd(kPrev).x - 2.2) < 0.05 && Math.abs(prevEnd(kPrev).y - 1.5) < 0.08
+      && kEvs.some((e) => e.type === 'goal' && e.setPiece === 'freekick'),
+      `early=${earlyPerp.toFixed(2)} late=${latePerp.toFixed(2)} wallHit=${kPrev.wallHit} curve=${kb.curve.toFixed(0)} late=${kb.curveLate.toFixed(0)} end=(${prevEnd(kPrev).x.toFixed(2)},${prevEnd(kPrev).y.toFixed(2)}) evs=${kEvs.map((e) => e.type).join(',')}`);
+
+    // Knuckleball dip: S-shaped line that goes over the bar and drops in.
+    const dEng = fkAt('right', 0, 14);
+    const dAim = { targetX: -2.4, targetY: 1.6, bendEarly: -3.0, bendLate: 3.0, sCurve: true, overBar: true, power: 0.9 };
+    const dPrev = dEng.previewUserSetPiece(dAim);
+    const dEnd = prevEnd(dPrev);
+    const dHigh = fkAt('left', 0, 16);
+    const dPrevHigh = dHigh.previewUserSetPiece({ targetX: 3.0, targetY: FIELD.goalH + 1.3, bendEarly: -3.0, bendLate: 3.0, sCurve: true, power: 0.9 });
+    const dHighEnd = prevEnd(dPrevHigh);
+    dEng.rng = () => 0.5;
+    const dStruck = dEng.strikeUserSetPiece(dAim);
+    const dEv = dEng.drainEvents().find((e) => e.type === 'shot');
+    const db = dEng.ball;
+    const dEvs = [];
+    for (let i = 0; i < 400; i++) {
+      dEng.step(1 / 60, empty);
+      dEvs.push(...dEng.drainEvents());
+      if (dEng.phase !== 'play') break;
+    }
+    check('drawing over the bar and back down with an S-line is a knuckleball dip',
+      dPrev.shotType === 'knuckleDip' && dPrevHigh.shotType === 'knuckleDip'
+      && dPrev.apex >= FIELD.goalH + 0.4 && dEnd.y <= FIELD.goalH - 0.2 && Math.abs(dEnd.x + 2.4) < 0.06
+      && dPrevHigh.apex >= FIELD.goalH + 0.35 && dHighEnd.y <= FIELD.goalH - 0.2 && Math.abs(dHighEnd.x - 3.0) < 0.08
+      && dStruck === true && dEv?.kickType === 'knuckleDip' && db.knuckle === true && db.dip > 0 && db.curve * db.curveLate < 0
+      && dEvs.some((e) => e.type === 'goal' && e.setPiece === 'freekick'),
+      `overBar: type=${dPrev.shotType} apex=${dPrev.apex.toFixed(2)} end=(${dEnd.x.toFixed(2)},${dEnd.y.toFixed(2)}) dip=${db.dip}; aboveBarAim: type=${dPrevHigh.shotType} apex=${dPrevHigh.apex.toFixed(2)} end=(${dHighEnd.x.toFixed(2)},${dHighEnd.y.toFixed(2)}) evs=${dEvs.map((e) => e.type).join(',')}`);
+
+    // Penalties ignore the drawn bend and the foot: always a normal shot.
+    const pEng = fkAt('left', 0, 28.2);
+    const pAim = { targetX: 2.6, targetY: 1.2, bend: 4, bendEarly: 3, bendLate: -3, sCurve: true, overBar: true, power: 0.9 };
+    const pInfo = pEng.getSetPieceInfo();
+    const pPrev = pEng.previewUserSetPiece(pAim);
+    const pEnd = prevEnd(pPrev);
+    const pStruck = pEng.strikeUserSetPiece(pAim);
+    const pEv = pEng.drainEvents().find((e) => e.type === 'shot');
+    const pb = pEng.ball;
+    const pEvs = [];
+    for (let i = 0; i < 300; i++) {
+      pEng.step(1 / 60, empty);
+      pEvs.push(...pEng.drainEvents());
+      if (pEng.phase !== 'play') break;
+    }
+    check('a penalty ignores foot and S-curve: always a normal shot at the drawn target',
+      pInfo?.type === 'penalty' && pPrev.shotType === 'normal' && pStruck === true && pEv?.setPiece === 'penalty' && pEv?.kickType === 'normal'
+      && pb.curve === 0 && pb.curveLate === 0 && pb.dip === 0 && pb.knuckle === false
+      && Math.abs(pEnd.x - 2.6) < 0.15 && Math.abs(pEnd.y - 1.2) < 0.15
+      && pEvs.some((e) => e.type === 'goal' && e.setPiece === 'penalty'),
+      `type=${pInfo?.type} shot=${pPrev.shotType}/${pEv?.kickType} curve=${pb.curve} late=${pb.curveLate} dip=${pb.dip} end=(${pEnd.x.toFixed(2)},${pEnd.y.toFixed(2)}) evs=${pEvs.map((e) => e.type).join(',')}`);
+  }
 }
 
 console.log(failed ? `FAILED ${failed}` : 'ALL FEATURE CHECKS PASSED');

@@ -2,7 +2,7 @@
 // ticker, minimap, touch controls and the pause / halftime / freeplay modals.
 
 import { CLUBS } from '../data/clubs.js';
-import { FIELD } from '../engine/match-helpers.js';
+import { FIELD, FREEKICK_SHOT_LABELS } from '../engine/match-helpers.js';
 import { TIMED_ZONE, SHOT_TYPES, SHOT_TYPE_ORDER } from '../data/gameplay.js';
 import { CAMERA_TYPE_ORDER, CAMERA_TYPES, CAMERA_SLIDERS, cameraType, normalizeCameraSettings } from '../data/cameras.js';
 import { crest, icon, esc, statCompare, rivalryBadge } from './parts.js';
@@ -360,15 +360,24 @@ export function updateHud(app, dt) {
         key = 'penalty';
         html = `<span class="sp-kicker">PENALTY</span><b class="sp-title">${esc(spInfo.takerName || 'You')} to take</b><span class="sp-line">Drag from the ball to where you want it to go. Release to shoot.</span>`;
       } else {
-        const line = spInfo.hasWall
-          ? 'Draw your line around the wall to where you want it to go. Release to shoot.'
-          : 'Draw a line to where you want the ball to go. Release to shoot.';
-        key = `fk|${spInfo.hasWall ? 1 : 0}|${Math.round(spInfo.freeKick ?? 0)}`;
-        html = `<span class="sp-kicker">FREE KICK</span><b class="sp-title">${esc(spInfo.takerName || 'You')} to take</b><span class="sp-line">${line}</span><span class="sp-meta">Free kick accuracy ${Math.round(spInfo.freeKick ?? 0)}</span>`;
+        const leftFoot = spInfo.foot === 'left';
+        const footLabel = leftFoot ? 'Left foot' : 'Right foot';
+        // Right foot: left = outside, right = inside. Left foot: the mirror.
+        const outSide = leftFoot ? 'right' : 'left';
+        const inSide = leftFoot ? 'left' : 'right';
+        const line1 = spInfo.hasWall
+          ? `Draw around the wall. ${outSide === 'left' ? 'Left' : 'Right'} = outside of the foot, ${inSide} = inside of the foot.`
+          : `Draw ${outSide} for outside of the foot, or ${inSide} for inside of the foot.`;
+        key = `fk|${spInfo.hasWall ? 1 : 0}|${Math.round(spInfo.freeKick ?? 0)}|${spInfo.foot}`;
+        html = `<span class="sp-kicker">FREE KICK</span><b class="sp-title">${esc(spInfo.takerName || 'You')} to take</b><span class="sp-line">${line1}</span><span class="sp-line">Draw both ways = knuckleball. Over the bar then dip = knuckleball dip.</span><span class="sp-meta">${footLabel} · Free kick accuracy ${Math.round(spInfo.freeKick ?? 0)}</span>`;
       }
       if (aiming) {
-        key += wallBlocked ? '|blocked' : '|aim';
-        html += `<span class="sp-live ${wallBlocked ? 'warn' : ''}">${wallBlocked ? 'The wall is in the way — curve your line around it.' : 'Release to shoot.'}</span>`;
+        const shotName = spInfo.type === 'freekick' ? (FREEKICK_SHOT_LABELS[app.aim?.shotType] ?? null) : null;
+        key += `${wallBlocked ? '|blocked' : '|aim'}|${shotName ?? ''}`;
+        const tip = wallBlocked
+          ? 'The wall is in the way — curve your line around it.'
+          : `${shotName && shotName !== 'Normal shot' ? `${shotName} — ` : ''}Release to shoot.`;
+        html += `<span class="sp-live ${wallBlocked ? 'warn' : ''}">${tip}</span>`;
       }
       if (refs.setpiece.dataset.h !== key) {
         refs.setpiece.innerHTML = html;

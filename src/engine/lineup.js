@@ -1,6 +1,6 @@
 // Squad selection, custom career pro creation and matchday lineups.
 
-import { getSquad, getPlayerById, computeOvr, clamp, ALL_ATTRIBUTE_KEYS, GK_ATTRIBUTE_KEYS, FREEKICK_ATTRIBUTE_KEYS, deriveGkAttrs, deriveFreeKick } from '../data/players.js';
+import { getSquad, getPlayerById, computeOvr, clamp, ALL_ATTRIBUTE_KEYS, GK_ATTRIBUTE_KEYS, FREEKICK_ATTRIBUTE_KEYS, deriveGkAttrs, deriveFreeKick, normalizeFoot } from '../data/players.js';
 import { CLUBS } from '../data/clubs.js';
 import { PLAYSTYLES, PLAYSTYLE_LIST } from '../data/playstyles.js';
 import { POSITIONS, ORIGINS } from '../data/origins.js';
@@ -64,7 +64,7 @@ export function pickProNumber(clubId, position) {
 }
 
 /** Build the custom career player from creation choices. */
-export function buildProPlayer({ name, position, originId, styleId, seedText = '' }) {
+export function buildProPlayer({ name, position, originId, styleId, seedText = '', foot = 'right' }) {
   const pos = POSITIONS[position] ?? POSITIONS.CM;
   const origin = ORIGINS[originId] ?? ORIGINS.dockyard;
   const style = PLAYSTYLES[styleId] ?? PLAYSTYLES.press;
@@ -106,6 +106,8 @@ export function buildProPlayer({ name, position, originId, styleId, seedText = '
     attrs,
     ovr,
     potential,
+    // Dominant foot: right-footed by default, or the foot picked at creation.
+    foot: normalizeFoot(foot),
     trait: origin.trait,
     backstory: origin.chapters[0].text,
     isPro: true,
@@ -134,6 +136,7 @@ function cloneForMatch(p, boosts = {}) {
     attrs,
     ovr: p.isPro ? computeOvr(attrs, p.role) : p.ovr,
     isPro: !!p.isPro,
+    foot: normalizeFoot(p.foot),
     staminaBonus,
     source: p,
   };
@@ -171,6 +174,7 @@ export function buildLineup(squad, { pro = null, boosts = {}, proAttrs = null, p
         attrs: proAttrs ?? pro.attrs,
         ovr: pro.ovr,
         isPro: true,
+        foot: normalizeFoot(pro.foot),
         source: pro,
         preferredNumber: pro.preferredNumber,
       };

@@ -3,7 +3,7 @@
 // Team 0 always attacks +z; team 1 always attacks -z.
 
 import { PERSONALITIES } from '../data/traits.js';
-import { deriveGkAttrs, deriveFreeKick, GK_ATTRIBUTE_KEYS } from '../data/players.js';
+import { deriveGkAttrs, deriveFreeKick, normalizeFoot, GK_ATTRIBUTE_KEYS } from '../data/players.js';
 
 export const FIELD = {
   halfW: 22,
@@ -79,6 +79,36 @@ export function gkAttr(p, key) {
 export function freeKickAttr(p) {
   const v = p?.attrs?.freeKick;
   return Number.isFinite(v) ? v : deriveFreeKick(p?.attrs ?? {});
+}
+
+/** Names of the free kick shot types made by the drawn line. */
+export const FREEKICK_SHOT_LABELS = {
+  normal: 'Normal shot',
+  inside: 'Inside of the foot',
+  outside: 'Outside of the foot',
+  knuckle: 'Knuckleball',
+  knuckleDip: 'Knuckleball dip',
+};
+
+/**
+ * Free kick shot type from the drawn line. `bend` is the sideways bow in
+ * metres, positive toward the taker's left when he faces the goal (team 0
+ * attacks +z, so positive = world +x). `bendEarly` and `bendLate` split the
+ * bow into the first and second half of the flight for an S-shaped line.
+ * `overBar` is true when the drag went above the crossbar height.
+ */
+export function classifyFreeKickShot({ foot = 'right', bend = 0, sCurve = false, overBar = false, targetY = 1 } = {}) {
+  const f = normalizeFoot(foot);
+  if (sCurve) {
+    // An S-shaped line that goes over the bar and dips is a knuckleball dip.
+    return (overBar || targetY > FIELD.goalH) ? 'knuckleDip' : 'knuckle';
+  }
+  if (Math.abs(bend) < 0.35) return 'normal';
+  // A right-footed player: left = outside of the foot, right = inside. A
+  // left-footed player is the mirror image.
+  const left = bend > 0;
+  if (f === 'right') return left ? 'outside' : 'inside';
+  return left ? 'inside' : 'outside';
 }
 
 /** True when a ball path segment from a to b hits a wall defender. */
@@ -202,6 +232,8 @@ export function makeRuntimePlayer(src, team, teamIndex, attackDir, slot) {
     attackDir,
     isGK,
     isPro: !!src.isPro,
+    // Dominant foot used by drawn free kicks: 'right' or 'left'.
+    foot: normalizeFoot(src.foot),
     // In modes without a career pro, the first forward of the user's team
     // wears the saved custom look ("your striker").
     userStar: teamIndex === 0 && !isGK && src.role === 'FWD' && slot === 0,

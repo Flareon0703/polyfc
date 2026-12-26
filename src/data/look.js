@@ -53,7 +53,7 @@ export const LOOK_NUMBER_MIN = 1;
 export const LOOK_NUMBER_MAX = 99;
 
 export function defaultLook() {
-  return { skin: 1, hair: 1, style: 'short', boots: 0, accessory: 'none', number: null };
+  return { skin: 1, hair: 1, style: 'short', boots: 0, accessory: 'none', number: null, foot: 'right' };
 }
 
 function pickIndex(v, list, fallback) {
@@ -81,5 +81,7 @@ export function normalizeLook(v) {
     boots: pickIndex(src.boots, LOOK_BOOTS, d.boots),
     accessory: pickId(src.accessory, LOOK_ACCESSORIES, d.accessory),
     number,
+    // Your character's dominant foot: free kicks use it to pick the shot type.
+    foot: src.foot === 'left' ? 'left' : 'right',
   };
 }

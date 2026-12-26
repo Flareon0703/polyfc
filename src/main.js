@@ -13,6 +13,7 @@ import { GAMEPLAY_PRESETS, getPreset, SHOT_TYPES, SHOT_TYPE_ORDER } from './data
 import { CAMERA_TYPES, normalizeCameraSettings } from './data/cameras.js';
 import { normalizeLook, defaultLook, LOOK_NUMBER_MIN, LOOK_NUMBER_MAX } from './data/look.js';
 import { normalizeTraits, TRAIT_SLOTS } from './data/traits.js';
+import { FIELD, FREEKICK_SHOT_LABELS } from './engine/match-helpers.js';
 import { buildClubLineup, pickProNumber, boostLineup } from './engine/lineup.js';
 import {
   createManagerState, getManagerArchetype, getManagerMatchSetup, simulateManagerMatch, finalizeManagerRound,
@@ -20,7 +21,7 @@ import {
 } from './engine/manager.js';
 import {
   createCareerState, getCareerMatchSetup, simulateCareerMatch, finalizeCareerRound, resolveCareerDecision,
-  upgradeProAttribute, startNextCareerSeason,
+  upgradeProAttribute, setProFoot, startNextCareerSeason,
 } from './engine/career.js';
 import {
   getNationalMatchSetup, simulateNationalMatch, finalizeNationalRound, nationalVenue,
@@ -59,7 +60,7 @@ const app = {
     lookTab: 'look',
     mgrDraft: { name: '', archetypeId: 'motivator', clubId: 'liverpool' },
     mgrReplace: false,
-    careerDraft: { name: '', position: 'ST', originId: 'dockyard', styleId: ORIGINS.dockyard.recommendedStyle, clubId: 'liverpool', nationId: 'england' },
+    careerDraft: { name: '', position: 'ST', originId: 'dockyard', styleId: ORIGINS.dockyard.recommendedStyle, clubId: 'liverpool', nationId: 'england', foot: 'right' },
     carReplace: false,
     wcNationId: 'england',
     freeplayResult: null,
@@ -70,7 +71,7 @@ const app = {
   touch: { active: false, id: null, sx: 0, sy: 0 },
   touch2: { active: false, id: null, sx: 0, sy: 0 },
   // Set-piece aim drag: press on the pitch, curve the line, release to shoot.
-  aim: { active: false, pointerId: null, captureEl: null, samples: [], aim: null, wallHit: false, startX: 0, startY: 0, moved: 0 },
+  aim: { active: false, pointerId: null, captureEl: null, samples: [], aim: null, wallHit: false, shotType: null, overBarY: 0, startX: 0, startY: 0, moved: 0 },
   hudRefs: null,
   lookPreview: null,
   _lastScreen: null,
@@ -139,6 +140,8 @@ function clearAim() {
     a.samples = [];
     a.aim = null;
     a.wallHit = false;
+    a.shotType = null;
+    a.overBarY = 0;
     a.moved = 0;
   }
   app.view?.clearAimLine?.();
@@ -156,18 +159,21 @@ function setPieceAimContext(e) {
 }
 
 /**
- * Lateral bow of the drawn ground path relative to the ball→target chord.
- * Positive bends toward n = (uz, -ux) — the same sign the engine uses.
+ * Read the drawn ground path against the ball→target chord. Positive values
+ * bow toward n = (uz, -ux): the taker's left when he faces the goal (team 0
+ * attacks +z), the same sign the engine uses. `left` and `right` are the
+ * furthest bows each way, and `sCurve` marks a line that bends both ways.
  */
-function drawnBend(info, targetX, goalZ) {
+function analyzeDrawnLine(info, targetX, goalZ) {
   const samples = app.aim.samples;
-  if (!samples || samples.length < 2) return 0;
+  const out = { bend: 0, bendEarly: 0, bendLate: 0, left: 0, right: 0, sCurve: false };
+  if (!samples || samples.length < 2) return out;
   const bx = info.spotX ?? 0;
   const bz = info.spotZ ?? 0;
   const dx = targetX - bx;
   const dz = goalZ - bz;
   const D = Math.hypot(dx, dz);
-  if (D < 0.5) return 0;
+  if (D < 0.5) return out;
   const ux = dx / D;
   const uz = dz / D;
   const nx = uz;
@@ -176,22 +182,40 @@ function drawnBend(info, targetX, goalZ) {
   let midDist = Infinity;
   let weighted = 0;
   let weightSum = 0;
+  let earlySum = 0; let earlyW = 0;
+  let left = 0; let right = 0;
   for (const s of samples) {
     const rx = s.x - bx;
     const rz = s.z - bz;
     const t = (rx * ux + rz * uz) / D;
-    if (t < 0.03 || t > 0.97) continue;
+    if (t < 0.04 || t > 0.96) continue;
     const perp = rx * nx + rz * nz;
     const w = Math.sin(Math.PI * t);
     weighted += perp * w;
     weightSum += w;
+    if (perp > left) left = perp;
+    if (-perp > right) right = -perp;
+    if (t < 0.5) { earlySum += perp * w; earlyW += w; }
     const dd = Math.abs(t - 0.5);
     if (dd < midDist) { midDist = dd; midPerp = perp; }
   }
-  let bend = 0;
+  if (weightSum <= 0.05) return out;
+  let bend = weighted / weightSum;
   if (midPerp != null && midDist <= 0.22) bend = midPerp;
-  else if (weightSum > 0.05) bend = weighted / weightSum;
-  return Math.max(-10, Math.min(10, bend));
+  out.bend = Math.max(-10, Math.min(10, bend));
+  out.left = left;
+  out.right = right;
+  // A line that visibly bows to both sides is an S-shape (knuckleball family).
+  out.sCurve = left > 0.45 && right > 0.45;
+  // Each side of the S is as far as the line was drawn there: the first half
+  // sets the early bow and the second half the late bow (opposite signs).
+  const earlySide = earlyW > 0.02 ? earlySum / earlyW : 0;
+  const firstLeft = earlySide >= 0;
+  const eMag = Math.max(0, Math.min(10, firstLeft ? left : right));
+  const lMag = Math.max(0, Math.min(10, firstLeft ? right : left));
+  out.bendEarly = out.sCurve ? (firstLeft ? eMag : -eMag) : 0;
+  out.bendLate = out.sCurve ? (firstLeft ? -lMag : lMag) : 0;
+  return out;
 }
 
 /** Turn a pointer position into an engine aim object and refresh the guide line. */
@@ -199,6 +223,11 @@ function updateSetPieceAim(eng, info, clientX, clientY) {
   const goalZ = info.goalZ ?? 32;
   let target = app.view?.pointerToGoalPlane?.(clientX, clientY, goalZ) ?? null;
   const ground = app.view?.pointerToGround?.(clientX, clientY) ?? null;
+  if (target && Number.isFinite(target.y)) {
+    // Highest point the pointer reaches on the goal plane during this drag:
+    // going above the bar and then back down makes a knuckleball dip.
+    app.aim.overBarY = Math.max(app.aim.overBarY ?? 0, target.y);
+  }
   if (ground && Number.isFinite(ground.x) && Number.isFinite(ground.z)) {
     app.aim.samples.push({ x: ground.x, z: ground.z });
     if (app.aim.samples.length > 160) app.aim.samples.shift();
@@ -213,17 +242,25 @@ function updateSetPieceAim(eng, info, clientX, clientY) {
   }
   const targetX = Math.max(-5.5, Math.min(5.5, target.x));
   const targetY = Math.max(0.12, Math.min(4.5, target.y));
-  const bend = info.type === 'freekick' ? drawnBend(info, targetX, goalZ) : 0;
+  const isFK = info.type === 'freekick';
+  const line = isFK ? analyzeDrawnLine(info, targetX, goalZ) : { bend: 0, bendEarly: 0, bendLate: 0, sCurve: false };
+  const overBar = isFK && (app.aim.overBarY ?? 0) > FIELD.goalH + 0.25;
   const D = Math.hypot(targetX - info.spotX, goalZ - info.spotZ);
   const power = Math.max(0.7, Math.min(0.95, 0.7 + 0.25 * Math.min(1, D / 30)));
-  const aim = { targetX, targetY, bend, power };
+  const aim = {
+    targetX, targetY, power,
+    bend: line.bend, bendEarly: line.bendEarly, bendLate: line.bendLate,
+    sCurve: line.sCurve, overBar,
+  };
   app.aim.aim = aim;
   const prev = eng.previewUserSetPiece?.(aim);
   if (prev && Array.isArray(prev.points) && prev.points.length >= 2) {
     app.aim.wallHit = !!prev.wallHit;
-    app.view?.setAimLine?.(prev.points, { wallHit: !!prev.wallHit, type: info.type });
+    app.aim.shotType = prev.shotType ?? 'normal';
+    app.view?.setAimLine?.(prev.points, { wallHit: !!prev.wallHit, type: info.type, shotType: prev.shotType });
   } else if (!prev) {
     app.aim.wallHit = false;
+    app.aim.shotType = null;
   }
 }
 
@@ -240,6 +277,8 @@ function onAimPointerDown(e) {
   a.samples = [];
   a.aim = null;
   a.wallHit = false;
+  a.shotType = null;
+  a.overBarY = 0;
   a.startX = e.clientX;
   a.startY = e.clientY;
   a.moved = 0;
@@ -548,12 +587,20 @@ const gkIndex = (l) => l.findIndex((p) => p.role === 'GK');
 const proIndex = (l) => l.findIndex((p) => p.isPro);
 
 /** Put the saved Personality and PlayStyles on exactly one player of a lineup. */
-function attachTraits(lineup, pick) {
+function attachTraits(lineup, pick, foot = null) {
   const t = normalizeTraits(app.save.traits);
   const i = pick(lineup);
   if (i < 0) return lineup;
-  lineup[i] = { ...lineup[i], personality: t.personality, playstyles: t.playstyles.slice() };
+  // In the modes without a career pro, your character kicks with the dominant
+  // foot saved on your character. The career pro brings his own foot.
+  const f = foot ? { foot } : {};
+  lineup[i] = { ...lineup[i], personality: t.personality, playstyles: t.playstyles.slice(), ...f };
   return lineup;
+}
+
+/** Dominant foot saved for your character in the non-career live modes. */
+function userFoot() {
+  return normalizeLook(app.save.look).foot;
 }
 
 function startFreeplay() {
@@ -572,7 +619,7 @@ function startFreeplay() {
   persist();
   launchMatch({
     mode: 'freeplay',
-    userTeam: baseTeam(fp.clubId, fp.styleId, attachTraits(buildClubLineup(fp.clubId, { styleId: fp.styleId }), starIndex)),
+    userTeam: baseTeam(fp.clubId, fp.styleId, attachTraits(buildClubLineup(fp.clubId, { styleId: fp.styleId }), starIndex, userFoot())),
     oppTeam: baseTeam(fp.oppId, opp.playstyle, buildClubLineup(fp.oppId, { styleId: opp.playstyle })),
     minutes: fp.minutes,
     difficultyId: fp.difficultyId,
@@ -594,7 +641,7 @@ function startManagerLive() {
   const info = setup.info;
   launchMatch({
     mode: 'manager',
-    userTeam: baseTeam(st.clubId, st.styleId, attachTraits(setup.userLineup, starIndex)),
+    userTeam: baseTeam(st.clubId, st.styleId, attachTraits(setup.userLineup, starIndex, userFoot())),
     oppTeam: baseTeam(info.oppId, info.opp.playstyle, setup.oppLineup),
     minutes: app.save.settings.matchMinutes ?? 4,
     difficultyId: 'pro',
@@ -675,7 +722,7 @@ function startWorldCupLive() {
   const info = setup.info;
   launchMatch({
     mode: 'worldcup',
-    userTeam: baseNationTeam(st.nationId, attachTraits(setup.userLineup, starIndex)),
+    userTeam: baseNationTeam(st.nationId, attachTraits(setup.userLineup, starIndex, userFoot())),
     oppTeam: baseNationTeam(info.oppId, setup.oppLineup),
     minutes: app.save.settings.matchMinutes ?? 4,
     difficultyId: 'pro',
@@ -701,7 +748,7 @@ function startGkMatch() {
   const riv = getRivalryBetween(gk.clubId, gk.oppId);
   launchMatch({
     mode: 'gk',
-    userTeam: baseTeam(gk.clubId, club.playstyle, attachTraits(buildClubLineup(gk.clubId, { styleId: club.playstyle }), gkIndex)),
+    userTeam: baseTeam(gk.clubId, club.playstyle, attachTraits(buildClubLineup(gk.clubId, { styleId: club.playstyle }), gkIndex, userFoot())),
     oppTeam: baseTeam(gk.oppId, opp.playstyle, buildClubLineup(gk.oppId, { styleId: opp.playstyle })),
     minutes: gk.minutes,
     difficultyId: gk.difficultyId,
@@ -743,7 +790,7 @@ function startDefMatch() {
   const oppLineup = boostLineup(buildClubLineup(df.oppId, { styleId: opp.playstyle }), 6);
   launchMatch({
     mode: 'def',
-    userTeam: baseTeam(df.clubId, club.playstyle, attachTraits(lineup, proIndex)),
+    userTeam: baseTeam(df.clubId, club.playstyle, attachTraits(lineup, proIndex, userFoot())),
     oppTeam: baseTeam(df.oppId, opp.playstyle, oppLineup),
     minutes: df.minutes,
     difficultyId: 'legend',
@@ -1017,7 +1064,12 @@ function processEvents(evs) {
         if (ev.user) {
           const p = eng.playersById[ev.playerId];
           const who = p?.name ?? 'you';
-          const setPieceShot = ev.setPiece === 'penalty' ? `Penalty struck by ${who}!` : ev.setPiece === 'freekick' ? `Free kick from ${who}!` : null;
+          const kickName = FREEKICK_SHOT_LABELS[ev.kickType];
+          const setPieceShot = ev.setPiece === 'penalty'
+            ? `Penalty struck by ${who}!`
+            : ev.setPiece === 'freekick'
+              ? (kickName && ev.kickType !== 'normal' ? `${kickName} free kick from ${who}!` : `Free kick from ${who}!`)
+              : null;
           const line = setPieceShot ?? (aerial === 'header'
             ? `Header from ${who}!`
             : aerial === 'volley'
@@ -1100,8 +1152,11 @@ function processEvents(evs) {
       }
       case 'freekick': {
         const userTakes = typeof eng.isUserSetPiece === 'function' && eng.isUserSetPiece();
-        if (userTakes) say(`Free kick to ${userS}! ${ev.takerName} will take it. Draw your line around the wall.`, 'chance', 0, true);
-        else say(`Free kick to ${ev.team === 0 ? userS : oppS}.`, 'info', 700);
+        if (userTakes) {
+          const info = eng.getSetPieceInfo?.();
+          const footName = info?.foot === 'left' ? 'left' : 'right';
+          say(`Free kick to ${userS}! ${ev.takerName} will take it with his ${footName} foot. Draw your line.`, 'chance', 0, true);
+        } else say(`Free kick to ${ev.team === 0 ? userS : oppS}.`, 'info', 700);
         break;
       }
       case 'block': {
@@ -1450,9 +1505,11 @@ function handleAction(action, el, e) {
       const key = el.dataset.key;
       const look = normalizeLook(save.look);
       if (!(key in look)) break;
-      if (key === 'style' || key === 'accessory') look[key] = el.dataset.value;
+      if (key === 'style' || key === 'accessory' || key === 'foot') look[key] = el.dataset.value;
       else look[key] = Number(el.dataset.value);
       save.look = normalizeLook(look);
+      // Your character has one dominant foot: keep a career pro in step too.
+      if (key === 'foot' && save.career?.pro) save.career.pro.foot = save.look.foot;
       persist();
       app.sfx.click();
       refreshLook();
@@ -1582,7 +1639,7 @@ function handleAction(action, el, e) {
       ui.screen = 'career'; ui.tab = 'overview'; ui.modal = null; save.lastMode = 'career'; persist(); app.sfx.confirm(); render();
       break;
     case 'new-career':
-      ui.careerDraft = { name: '', position: 'ST', originId: 'dockyard', styleId: ORIGINS.dockyard.recommendedStyle, clubId: 'liverpool', nationId: 'england' };
+      ui.careerDraft = { name: '', position: 'ST', originId: 'dockyard', styleId: ORIGINS.dockyard.recommendedStyle, clubId: 'liverpool', nationId: 'england', foot: userFoot() };
       ui.carReplace = !!save.career;
       ui.screen = 'career-setup'; ui.modal = null; app.sfx.click(); render();
       break;
@@ -1594,6 +1651,27 @@ function handleAction(action, el, e) {
     case 'car-pos':
       ui.careerDraft.position = el.dataset.id; app.sfx.click(); render();
       break;
+    case 'car-draft-foot':
+      ui.careerDraft.foot = el.dataset.foot === 'left' ? 'left' : 'right'; app.sfx.click(); render();
+      break;
+    case 'pro-foot': {
+      const st = save.career; if (!st) break;
+      const r = setProFoot(st, el.dataset.foot);
+      if (r.ok) {
+        // Your character has one dominant foot across every mode.
+        save.look = normalizeLook({ ...save.look, foot: st.pro.foot });
+        persist(); app.sfx.confirm(); showToast(r.msg, true);
+      }
+      render();
+      break;
+    }
+    case 'fp-foot': {
+      const foot = el.dataset.value === 'left' ? 'left' : 'right';
+      save.look = normalizeLook({ ...save.look, foot });
+      if (save.career?.pro) save.career.pro.foot = foot;
+      persist(); app.sfx.click(); render();
+      break;
+    }
     case 'car-origin': {
       const id = el.dataset.id;
       const o = ORIGINS[id];
@@ -1616,13 +1694,15 @@ function handleAction(action, el, e) {
       const d = ui.careerDraft;
       const name = (d.name ?? '').trim();
       if (name.length < 2) { showToast('Give your player a name first (2+ letters).', false); break; }
+      const foot = d.foot === 'left' ? 'left' : 'right';
       const st = createCareerState({
         name, position: d.position, originId: d.originId, styleId: d.styleId, clubId: d.clubId,
         nationId: NATIONS[d.nationId] ? d.nationId : 'england',
-        seed: (Date.now() % 90000) + 23,
+        seed: (Date.now() % 90000) + 23, foot,
       });
       // Your custom shirt number carries into a new career (auto number if unset).
       if (save.look?.number != null) { st.pro.number = save.look.number; st.pro.preferredNumber = save.look.number; }
+      save.look = normalizeLook({ ...save.look, foot });
       save.career = st; save.lastMode = 'career'; ui.carReplace = false; persist();
       ui.screen = 'career'; ui.tab = 'overview'; ui.modal = null; app.sfx.confirm(); render();
       break;

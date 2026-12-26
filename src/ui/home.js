@@ -6,6 +6,7 @@ import { DIFFICULTIES } from '../data/origins.js';
 import { NATIONS } from '../data/nations.js';
 import { GAMEPLAY_PRESETS, PRESET_ORDER, SHOT_TYPES, SHOT_TYPE_ORDER } from '../data/gameplay.js';
 import { cameraType, normalizeCameraSettings } from '../data/cameras.js';
+import { normalizeLook } from '../data/look.js';
 import { computeTable } from '../engine/league.js';
 import {
   crest, icon, stylePill, rivalryStrip, prestige, rivalryBadge, styleEdgeChip, esc, bar, emptyState,
@@ -379,6 +380,7 @@ export function freeplaySetupScreen(app) {
     .join(' · ');
   const cam = normalizeCameraSettings(app.save.settings.camera);
   const camType = cameraType(cam.type);
+  const foot = normalizeLook(app.save.look).foot;
 
   const clubTile = (c, selected, action, otherId) => {
     const isOther = c.id === otherId;
@@ -479,6 +481,15 @@ export function freeplaySetupScreen(app) {
               <button class="btn btn-ghost btn-sm" data-action="open-camera" data-from="setup">${icon('tv', 14)} Change</button>
             </div>
             <p class="opt-desc">${esc(camType.desc)} You can also change the camera from the pause menu in any match.</p>
+          </div>
+
+          <div class="opt-block">
+            <label class="opt-label">Dominant foot</label>
+            <div class="seg">
+              <button class="seg-btn ${foot !== 'left' ? 'selected' : ''}" data-action="fp-foot" data-value="right">Right foot</button>
+              <button class="seg-btn ${foot === 'left' ? 'selected' : ''}" data-action="fp-foot" data-value="left">Left foot</button>
+            </div>
+            <p class="opt-desc">Your character's kicking foot. On free kicks the side you draw to picks the inside or outside of the foot: ${foot === 'left' ? 'right = outside, left = inside' : 'left = outside, right = inside'}. Draw both ways for a knuckleball.</p>
           </div>
 
           <div class="controls-mini">

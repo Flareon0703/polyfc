@@ -2,7 +2,7 @@
 
 import { NATIONS } from './data/nations.js';
 import { CLUBS, CLUB_IDS, LEGACY_CLUB_MAP } from './data/clubs.js';
-import { ATTRIBUTE_KEYS, GK_ATTRIBUTE_KEYS, ALL_ATTRIBUTE_KEYS, deriveGkAttrs, deriveFreeKick, computeOvr, getPlayerById } from './data/players.js';
+import { ATTRIBUTE_KEYS, GK_ATTRIBUTE_KEYS, ALL_ATTRIBUTE_KEYS, deriveGkAttrs, deriveFreeKick, computeOvr, getPlayerById, normalizeFoot } from './data/players.js';
 import { WC_START_AP } from './engine/worldcup.js';
 import { FAME_MAX as CAREER_FAME_MAX } from './engine/national.js';
 import { normalizeCameraSettings } from './data/cameras.js';
@@ -81,6 +81,8 @@ function normalizeCareer(c) {
   c.pro.nation = NATIONS[c.nationId].name;
   if (!CLUBS[c.pro.clubId]) c.pro.clubId = 'liverpool';
   if (c.pro.previousClubId && !CLUBS[c.pro.previousClubId]) delete c.pro.previousClubId;
+  // Older saves have no dominant foot: new pros start right-footed.
+  c.pro.foot = normalizeFoot(c.pro.foot);
   c.ballonDors = Math.floor(clampNum(c.ballonDors, 0, 999, 0));
   if (!Array.isArray(c.ballonDorHistory)) c.ballonDorHistory = [];
   if (!Array.isArray(c.news)) c.news = [];
