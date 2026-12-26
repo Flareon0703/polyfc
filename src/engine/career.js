@@ -9,7 +9,7 @@ import {
   POSITIONS, ORIGINS, CAREER_DECISIONS,
 } from '../data/origins.js';
 import {
-  ATTRIBUTE_LABELS, getPlayerById, getSquad, computeOvr, clamp as clampAttr, normalizeFoot,
+  ATTRIBUTE_LABELS, getPlayerById, getSquad, computeOvr, clamp as clampAttr, normalizeFoot, FOOT_LABELS,
 } from '../data/players.js';
 import {
   generateFixtures, getClubFixture, getOpponent, recordFixtureResult, computeTable,
@@ -707,11 +707,7 @@ export function resolveCareerDecision(state, optionIndex) {
 export function setProFoot(state, foot) {
   if (!state?.pro) return { ok: false, msg: 'No career player.' };
   state.pro.foot = normalizeFoot(foot);
-  return { ok: true, msg: `Dominant foot: ${FOOT_LABEL(state.pro.foot)}.` };
-}
-
-function FOOT_LABEL(foot) {
-  return foot === 'left' ? 'Left foot' : 'Right foot';
+  return { ok: true, msg: `Dominant foot: ${FOOT_LABELS[state.pro.foot]} foot.` };
 }
 
 export function upgradeProAttribute(state, key) {

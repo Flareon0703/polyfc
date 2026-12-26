@@ -1207,12 +1207,30 @@ check('preset competitive', comp.preset.id === 'competitive' && comp.preset.pass
     const opp = eng.maybeFoul(def, victim, 'slide');
     return { own, spOwn, opp, spOpp: eng.setPiece };
   })();
+  // Goalkeeper control: you play for team 0 too, so the same own-half rule holds.
+  const gkGate = (() => {
+    const gkEng = new MatchEngine({
+      userTeam: team('bayern'), oppTeam: team('man-utd'), minutes: 4,
+      difficultyId: 'pro', difficulty: DIFFICULTIES.pro, preset: 'authentic',
+      userControl: 'gk', userIsHome: true, seed: 12,
+    });
+    gkEng.phase = 'play'; gkEng.time = 5; gkEng.foulCooldown = 0; gkEng.rng = () => 0;
+    const victim = gkEng.teams[0].outfield.find((q) => q.role === 'FWD');
+    const def = gkEng.teams[1].outfield.find((q) => q.role === 'DEF');
+    victim.x = 0; victim.z = -8; def.x = 0; def.z = -9.2;
+    const own = gkEng.maybeFoul(def, victim, 'slide');
+    const spOwn = gkEng.setPiece;
+    victim.z = 8; def.z = 6.8;
+    const opp = gkEng.maybeFoul(def, victim, 'slide');
+    return { mode: gkEng.userControl, own, spOwn, opp, spOpp: gkEng.setPiece };
+  })();
   check('AI tackles in your own half never give you a free kick',
     !hOwn.ev && !hOwn.eng.setPiece && hOwn.eng.phase === 'play'
     && !hOwnDeep.ev && !hOwnDeep.eng.setPiece && hOwnDeep.eng.phase === 'play'
     && hOwn.eng.isUserSetPiece() === false
-    && fkGate.own === false && fkGate.spOwn == null && fkGate.opp === true && fkGate.spOpp?.type === 'freekick' && fkGate.spOpp.team === 0,
-    `ownHalf=${hOwn.ev?.kind ?? 'none'}/${hOwn.eng.setPiece?.type ?? 'none'} deep=${hOwnDeep.ev?.kind ?? 'none'} gate=${fkGate.own}/${fkGate.opp}/${fkGate.spOpp?.type} oppHalf=${hOut.ev?.kind}/${hOut.eng.setPiece?.type} box=${hIn.ev?.kind}/${hIn.eng.setPiece?.type}`);
+    && fkGate.own === false && fkGate.spOwn == null && fkGate.opp === true && fkGate.spOpp?.type === 'freekick' && fkGate.spOpp.team === 0
+    && gkGate.mode === 'gk' && gkGate.own === false && gkGate.spOwn == null && gkGate.opp === true && gkGate.spOpp?.type === 'freekick' && gkGate.spOpp.team === 0,
+    `ownHalf=${hOwn.ev?.kind ?? 'none'}/${hOwn.eng.setPiece?.type ?? 'none'} deep=${hOwnDeep.ev?.kind ?? 'none'} gate=${fkGate.own}/${fkGate.opp}/${fkGate.spOpp?.type} gk=${gkGate.own}/${gkGate.opp}/${gkGate.spOpp?.type}/${gkGate.spOwn?.type ?? 'none'} oppHalf=${hOut.ev?.kind}/${hOut.eng.setPiece?.type} box=${hIn.ev?.kind}/${hIn.eng.setPiece?.type}`);
 
   // 18l. Dominant foot: stored on the pro and the look, switchable in the career.
   {

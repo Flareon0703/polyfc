@@ -603,6 +603,14 @@ function userFoot() {
   return normalizeLook(app.save.look).foot;
 }
 
+/** Set your character's one dominant foot: the look and a career pro stay in step. */
+function setUserFoot(foot) {
+  const s = app.save;
+  s.look = normalizeLook({ ...s.look, foot });
+  if (s.career?.pro) s.career.pro.foot = s.look.foot;
+  return s.look.foot;
+}
+
 function startFreeplay() {
   const fp = freeplayState(app);
   app.save.freeplay = {
@@ -1509,7 +1517,7 @@ function handleAction(action, el, e) {
       else look[key] = Number(el.dataset.value);
       save.look = normalizeLook(look);
       // Your character has one dominant foot: keep a career pro in step too.
-      if (key === 'foot' && save.career?.pro) save.career.pro.foot = save.look.foot;
+      if (key === 'foot') setUserFoot(save.look.foot);
       persist();
       app.sfx.click();
       refreshLook();
@@ -1529,7 +1537,9 @@ function handleAction(action, el, e) {
     }
     case 'look-reset': {
       save.look = defaultLook();
-      // A career pro goes back to the club's automatic shirt number.
+      // A career pro goes back to the club's automatic shirt number and the
+      // default dominant foot, so the look and the career never disagree.
+      setUserFoot(save.look.foot);
       if (save.career?.pro) {
         const auto = pickProNumber(save.career.pro.clubId, save.career.pro.position);
         save.career.pro.number = auto;
@@ -1659,16 +1669,14 @@ function handleAction(action, el, e) {
       const r = setProFoot(st, el.dataset.foot);
       if (r.ok) {
         // Your character has one dominant foot across every mode.
-        save.look = normalizeLook({ ...save.look, foot: st.pro.foot });
+        setUserFoot(st.pro.foot);
         persist(); app.sfx.confirm(); showToast(r.msg, true);
       }
       render();
       break;
     }
     case 'fp-foot': {
-      const foot = el.dataset.value === 'left' ? 'left' : 'right';
-      save.look = normalizeLook({ ...save.look, foot });
-      if (save.career?.pro) save.career.pro.foot = foot;
+      setUserFoot(el.dataset.value);
       persist(); app.sfx.click(); render();
       break;
     }
@@ -1702,8 +1710,9 @@ function handleAction(action, el, e) {
       });
       // Your custom shirt number carries into a new career (auto number if unset).
       if (save.look?.number != null) { st.pro.number = save.look.number; st.pro.preferredNumber = save.look.number; }
-      save.look = normalizeLook({ ...save.look, foot });
-      save.career = st; save.lastMode = 'career'; ui.carReplace = false; persist();
+      save.career = st;
+      setUserFoot(foot);
+      save.lastMode = 'career'; ui.carReplace = false; persist();
       ui.screen = 'career'; ui.tab = 'overview'; ui.modal = null; app.sfx.confirm(); render();
       break;
     }

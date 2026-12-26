@@ -1303,9 +1303,9 @@ export default {
     if (tackler.sentOff || victim.sentOff || tackler === victim) return false;
     if (tackler.teamIndex === victim.teamIndex || tackler.isGK) return false;
     if (this.setPiece && (this.setPiece.type === 'freekick' || this.setPiece.type === 'penalty')) return false;
-    // Your team only gets free kicks in the opponent's half: an AI foul on you
-    // in your own half is not given.
-    if (victim.teamIndex === 0 && tackler.teamIndex === 1 && (this.userControl === 'team' || this.userControl === 'pro')
+    // Your team only gets free kicks in the opponent's half: an AI foul on your
+    // team in your own half is not given (team, pro and goalkeeper control).
+    if (victim.teamIndex === 0 && tackler.teamIndex === 1 && this.userControl !== 'ai'
       && victim.z * victim.team.attackDir <= 0) return false;
     if (dist2(tackler.x, tackler.z, victim.x, victim.z) > 3.0) return false;
     const base = kind === 'horror' ? 0.9 : kind === 'slide' ? 0.26 : kind === 'lunge' ? 0.11 : 0.045;
